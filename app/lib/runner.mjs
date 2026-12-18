@@ -1,0 +1,402 @@
+// Runs agent jobs as headless Claude Code processes.
+// Rules: at most settings.maxAgents at once, and one job per game at a time (a "lane":
+// one game = one Studio window), so two agents never fight over the same Studio.
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import {
+  ROOT, STUDIO, LOG_DIR, getState, update, feed, id, now, addChat,
+} from './store.mjs';
+import { createGame, gameDir, STAGES } from './games.mjs';
+
+const AGENTS_DIR = path.join(ROOT, 'app', 'agents');
+export const AGENTS = JSON.parse(fs.readFileSync(path.join(AGENTS_DIR, 'agents.json'), 'utf8'));
+const agentById = Object.fromEntries(AGENTS.map(a => [a.id, a]));
+const PROTOCOL = fs.readFileSync(path.join(AGENTS_DIR, '_protocol.md'), 'utf8')
+  .replace('{{PLAYBOOK}}', path.join(AGENTS_DIR, 'playbook.md'));
+const RULES_DIR = path.join(STUDIO, 'rules');
+fs.mkdirSync(RULES_DIR, { recursive: true });
+
+import { STUDIO_MCP_BIN } from './studio.mjs';
+export { STUDIO_MCP_BIN };
+const MCP_CONFIG = path.join(STUDIO, 'mcp.json');
+
+const running = new Map(); // taskId -> child process
+
+// ---------- helpers ----------
+function studioMcpAvailable() { return fs.existsSync(STUDIO_MCP_BIN); }
+
+function writeMcpConfig() {
+  const servers = studioMcpAvailable() ? { Roblox_Studio: { command: STUDIO_MCP_BIN } } : {};
+  fs.writeFileSync(MCP_CONFIG, JSON.stringify({ mcpServers: servers }, null, 2));
+}
+
+function rulesFor(agent) {
+  const out = [];
+  for (const f of ['all.md', `${agent}.md`]) {
+    const p = path.join(RULES_DIR, f);
+    if (fs.existsSync(p)) out.push(fs.readFileSync(p, 'utf8'));
+  }
+  return out.length ? `\n\n# Rules the dev set (always follow)\n${out.join('\n')}` : '';
+}
+
+export function addRule(agent, text) {
+  const target = agentById[agent] ? agent : 'all';
+  fs.appendFileSync(path.join(RULES_DIR, `${target}.md`), `- ${text.trim()} (${now().slice(0, 10)})\n`);
+  feed({ agent: 'lead', text: `New rule for ${target === 'all' ? 'every agent' : agentById[target].name}: ${text}` });
+}
+
+export function readRules() {
+  const out = {};
+  for (const a of ['all', ...AGENTS.map(x => x.id)]) {
+    const p = path.join(RULES_DIR, `${a}.md`);
+    out[a] = fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : '';
+  }
+  return out;
+}
+
+export function writeRules(agent, text) {
+  fs.writeFileSync(path.join(RULES_DIR, `${agent}.md`), text);
+}
+
+function systemPrompt(agentId) {
+  const a = agentById[agentId];
+  return `${PROTOCOL}\n\n# Your role: ${a.name}\n${a.prompt}${rulesFor(agentId)}`;
+}
+
+function studioSummary() {
+  const s = getState();
+  const games = s.games.map(g => {
+    const open = s.tasks.filter(t => t.gameId === g.id && ['queued', 'working', 'question'].includes(t.status));
+    return `- ${g.name} [id ${g.id}] stage=${g.stage}${g.finished ? ' (finished)' : ''}, place="${g.placeName}", open jobs: ${open.map(t => `${t.agent}: ${t.title} (${t.status})`).join('; ') || 'none'}`;
+  }).join('\n') || '- no games yet';
+  return `Studio right now:\n${games}`;
+}
+
+function taskPrompt(task) {
+  const s = getState();
+  const g = s.games.find(x => x.id === task.gameId);
+  const where = g
+    ? `Game: ${g.name} (id ${g.id}), stage ${g.stage}. Studio place to use: "${g.placeName}"${g.placeId ? ` (place id ${g.placeId})` : ''}. Game folder: ${gameDir(g)}`
+    : `Studio-wide job. Studio folder: ${STUDIO}`;
+  const mcp = studioMcpAvailable() ? '' : '\nNote: Roblox Studio is not installed on this computer yet, so Studio tools are unavailable. Do file work only and add a todo if Studio is needed.';
+  return `${where}${mcp}\n\n# Task: ${task.title}\n${task.brief || ''}${task.lead ? `\n\nLead's note: ${task.lead}` : ''}\n\nEnd with the factory block.`;
+}
+
+/** Pull the ```factory {...}``` block out of an agent reply. */
+export function parseFactory(text = '') {
+  const m = text.match(/```factory\s*([\s\S]*?)```/);
+  if (!m) return { clean: text.trim(), data: null };
+  let data = null;
+  try { data = JSON.parse(m[1]); } catch { data = null; }
+  return { clean: text.replace(m[0], '').trim(), data };
+}
+
+function friendlyTool(name, input = {}) {
+  const n = name.replace(/^mcp__Roblox_Studio__/, '');
+  const map = {
+    Read: () => `Reading ${path.basename(input.file_path || '')}`,
+    Write: () => `Writing ${path.basename(input.file_path || '')}`,
+    Edit: () => `Editing ${path.basename(input.file_path || '')}`,
+    Bash: () => `Running a command`,
+    WebSearch: () => `Searching the web: ${input.query || ''}`,
+    WebFetch: () => `Reading a web page`,
+    start_stop_play: () => 'Starting or stopping a playtest',
+    screen_capture: () => 'Taking a screenshot in Studio',
+    get_console_output: () => 'Reading Studio output',
+    multi_edit: () => 'Writing a script in Studio',
+    execute_luau: () => 'Running Luau in Studio',
+    list_roblox_studios: () => 'Finding the right Studio window',
+    save_place: () => 'Saving the place',
+    insert_asset: () => 'Inserting a model',
+    search_asset: () => 'Searching the Creator Store',
+  };
+  return (map[n] || (() => n.replace(/_/g, ' ')))();
+}
+
+// ---------- applying an agent's factory block ----------
+function applyFactory(data, { agent, gameId, taskId }) {
+  if (!data) return;
+  const s = getState();
+  let game = s.games.find(g => g.id === gameId);
+
+  if (data.newGame?.name) {
+    game = createGame({ name: data.newGame.name, pitch: data.newGame.pitch || '', look: data.newGame.look || 'Stud' });
+    gameId = game.id;
+  }
+  if (data.rule?.text) addRule(data.rule.agent || 'all', data.rule.text);
+
+  update(st => {
+    const g = st.games.find(x => x.id === gameId);
+    for (const r of data.review || []) {
+      if (!g || !r.file) continue;
+      const abs = path.join(gameDir(g), r.file);
+      if (!fs.existsSync(abs)) continue;
+      st.reviews.push({ id: id(), gameId, taskId, agent, title: r.title || path.basename(r.file), file: r.file, status: 'waiting', at: now() });
+    }
+    for (const t of data.todo || []) st.todos.push({ id: id(), gameId, agent, text: String(t), done: false, at: now() });
+    if (data.stage && g && STAGES.includes(data.stage)) g.stage = data.stage;
+  });
+
+  for (const t of data.tasks || []) {
+    if (!agentById[t.agent]) continue;
+    const forGame = t.gameId || gameId || null;
+    queueTask({ agent: t.agent, gameId: forGame, title: t.title || 'Job', brief: t.brief || '', origin: 'agent', parentId: taskId });
+  }
+  return gameId;
+}
+
+// ---------- tasks ----------
+export function queueTask({ agent, gameId = null, title, brief = '', origin = 'dev', parentId = null }) {
+  const task = update(s => {
+    const t = { id: id(), agent, gameId, title, brief, origin, parentId, status: 'queued', createdAt: now(), notes: [] };
+    s.tasks.push(t);
+    return t;
+  });
+  const g = getState().games.find(x => x.id === gameId);
+  feed({ agent, gameId, taskId: task.id, text: `Queued: ${title}${g ? '' : ''}` });
+  tick();
+  return task;
+}
+
+function setTask(taskId, patch) {
+  return update(s => { const t = s.tasks.find(x => x.id === taskId); if (t) Object.assign(t, patch); return t; });
+}
+
+export function stopTask(taskId) {
+  const p = running.get(taskId);
+  if (p) { p.__stopped = true; p.kill('SIGTERM'); }
+  else setTask(taskId, { status: 'dropped', endedAt: now() });
+}
+
+/** Dev sends a finished/stopped task back with a note: same agent, same session. */
+export function sendBack(taskId, note) {
+  update(s => {
+    const t = s.tasks.find(x => x.id === taskId);
+    if (!t) return;
+    t.status = 'queued';
+    t.summary = null;
+    // with a saved session the agent carries on; without one it starts over with the note
+    if (t.sessionId) t.resumeWith = `The dev sent this back: ${note}`;
+    else t.brief = `${t.brief || ''}\n\nThe dev's note: ${note}`;
+    (t.notes ||= []).push({ at: now(), text: note });
+  });
+  tick();
+}
+
+export function answerQuestion(taskId, answer) {
+  update(s => {
+    const t = s.tasks.find(x => x.id === taskId);
+    if (!t) return;
+    t.status = 'queued';
+    t.resumeWith = `The dev answered your question: ${answer}`;
+    t.question = null;
+  });
+  tick();
+}
+
+let ticking = false;
+export function tick() {
+  if (ticking) return;
+  ticking = true;
+  try {
+    const s = getState();
+    if (s.settings.paused) return;
+    const working = s.tasks.filter(t => t.status === 'working');
+    let free = Math.max(1, Number(s.settings.maxAgents) || 1) - working.length;
+    const busyGames = new Set(working.map(t => t.gameId).filter(Boolean));
+    const busyAgentsNoGame = new Set(working.filter(t => !t.gameId).map(t => t.agent));
+    for (const t of s.tasks.filter(x => x.status === 'queued')) {
+      if (free <= 0) break;
+      if (t.gameId && busyGames.has(t.gameId)) continue; // lane busy
+      if (!t.gameId && busyAgentsNoGame.has(t.agent)) continue;
+      if (t.gameId) busyGames.add(t.gameId); else busyAgentsNoGame.add(t.agent);
+      free--;
+      startTask(t);
+    }
+  } finally { ticking = false; }
+}
+
+function startTask(task) {
+  const s = getState();
+  const g = s.games.find(x => x.id === task.gameId);
+  const cwd = g ? gameDir(g) : STUDIO;
+  const agent = agentById[task.agent];
+  const resume = task.sessionId && task.resumeWith;
+  const prompt = resume ? `${task.resumeWith}\n\nEnd with the factory block.` : taskPrompt(task);
+  setTask(task.id, { status: 'working', startedAt: now(), lastStep: 'Starting', resumeWith: null });
+  const captures = [];
+  feed({ agent: task.agent, gameId: task.gameId, taskId: task.id, text: `Started: ${task.title}` });
+  const child = runClaude({
+    prompt, system: systemPrompt(task.agent), cwd, effort: agent.effort,
+    resumeId: resume ? task.sessionId : null, logName: task.id,
+    onSession: sid => setTask(task.id, { sessionId: sid }),
+    onImage: src => {
+      if (!g) return;
+      const dir = path.join(gameDir(g), 'review', 'captures');
+      fs.mkdirSync(dir, { recursive: true });
+      const n = (captures.length + 1);
+      const ext = (src.media_type || 'image/png').split('/')[1].replace('jpeg', 'jpg');
+      const rel = `review/captures/${task.id}-${n}.${ext}`;
+      fs.writeFileSync(path.join(gameDir(g), rel), Buffer.from(src.data, 'base64'));
+      captures.push(rel);
+    },
+    onStep: (text, isTalk) => {
+      setTask(task.id, { lastStep: text });
+      if (isTalk) feed({ agent: task.agent, gameId: task.gameId, taskId: task.id, text });
+    },
+    onDone: ({ text, cost, error, stopped }) => {
+      running.delete(task.id);
+      const { clean, data } = parseFactory(text);
+      const prevCost = getState().tasks.find(x => x.id === task.id)?.cost || 0;
+      if (stopped) {
+        setTask(task.id, { status: 'back', summary: 'You stopped it. Send back to carry on.', endedAt: now(), cost: prevCost + cost });
+      } else if (error) {
+        setTask(task.id, { status: 'failed', summary: (clean || error).slice(0, 600), endedAt: now(), cost: prevCost + cost });
+        feed({ agent: task.agent, gameId: task.gameId, taskId: task.id, text: `Failed: ${task.title}` });
+      } else {
+        if (data) {
+          data.review = (data.review || []).map(r => {
+            const m = /^capture:(\d+)$/.exec(r.file || '');
+            return m ? { ...r, file: captures[Number(m[1]) - 1] } : r;
+          }).filter(r => r.file);
+          if (!data.review.length && captures.length) data.review.push({ file: captures[captures.length - 1], title: `${task.title} (latest screenshot)` });
+        }
+        try { applyFactory(data, { agent: task.agent, gameId: task.gameId, taskId: task.id }); } catch (e) { console.error(e); }
+        const summary = data?.summary || clean.split('\n').slice(-3).join(' ').slice(0, 600);
+        const status = data?.question ? 'question' : (task.origin === 'dev' ? 'back' : 'done');
+        setTask(task.id, { status, summary, question: data?.question || null, endedAt: now(), cost: prevCost + cost, full: clean.slice(0, 8000) });
+        feed({ agent: task.agent, gameId: task.gameId, taskId: task.id, text: data?.question ? `Needs your answer: ${data.question.text}` : `Done: ${summary}`, done: true });
+      }
+      tick();
+    },
+  });
+  running.set(task.id, child);
+}
+
+// ---------- the Lead's chat (answers right away, not queued) ----------
+let leadBusy = false;
+export function isLeadBusy() { return leadBusy; }
+
+export function chatWithLead(text, gameId = null) {
+  addChat('lead', { from: 'dev', text, gameId });
+  if (leadBusy) { addChat('lead', { from: 'system', text: 'The Lead is still answering. Your message is saved; send again when it replies.' }); return; }
+  leadBusy = true;
+  const s = getState();
+  const sid = s.chatSessions?.lead || null;
+  const g = s.games.find(x => x.id === gameId);
+  const prompt = `${studioSummary()}\n${g ? `The dev is looking at the game "${g.name}" (id ${g.id}).\n` : ''}\nThe dev says:\n${text}\n\nReply in plain short words. Then the factory block (use "tasks" with a "gameId" on each task to hand out work).`;
+  update(st => { st.leadStep = 'Thinking'; });
+  runClaude({
+    prompt, system: systemPrompt('lead'), cwd: STUDIO, effort: agentById.lead.effort,
+    resumeId: sid, logName: `lead-${Date.now()}`,
+    onSession: newSid => update(st => { st.chatSessions = { ...(st.chatSessions || {}), lead: newSid }; }),
+    onStep: t => update(st => { st.leadStep = t; }),
+    onDone: ({ text, error }) => {
+      leadBusy = false;
+      update(st => { st.leadStep = null; });
+      const { clean, data } = parseFactory(text);
+      if (error && !clean) { addChat('lead', { from: 'system', text: `Lead failed: ${error}` }); return; }
+      let newGameId = gameId;
+      try { newGameId = applyFactory(data, { agent: 'lead', gameId, taskId: null }) || gameId; } catch (e) { console.error(e); }
+      const handed = (data?.tasks || []).map(t => `${agentById[t.agent]?.name || t.agent}: ${t.title}`);
+      addChat('lead', { from: 'lead', text: clean || data?.summary || '(no reply)', handed, gameId: newGameId });
+    },
+  });
+}
+
+// ---------- spawning claude ----------
+function runClaude({ prompt, system, cwd, effort, resumeId, logName, onSession, onStep, onDone, onImage }) {
+  writeMcpConfig();
+  const s = getState();
+  const args = [
+    '-p', prompt,
+    '--output-format', 'stream-json', '--verbose',
+    '--append-system-prompt', system,
+    '--permission-mode', 'acceptEdits',
+    '--allowedTools', 'Read', 'Write', 'Edit', 'Glob', 'Grep', 'WebSearch', 'WebFetch', 'Skill', 'TodoWrite',
+    'Bash(git:*)', 'Bash(ls:*)', 'Bash(sleep:*)', 'Bash(mkdir:*)', 'Bash(cp:*)', 'Bash(mv:*)', 'mcp__Roblox_Studio',
+    '--strict-mcp-config', '--mcp-config', MCP_CONFIG,
+    '--add-dir', STUDIO, '--add-dir', path.join(ROOT, 'app', 'agents'), '--add-dir', path.join(ROOT, '.claude'),
+  ];
+  if (effort) args.push('--effort', effort);
+  if (s.settings.model) args.push('--model', s.settings.model);
+  if (resumeId) args.push('--resume', resumeId);
+
+  const log = fs.createWriteStream(path.join(LOG_DIR, `${logName}.jsonl`));
+  const child = spawn(process.env.CLAUDE_BIN || 'claude', args, { cwd, env: process.env, stdio: ['ignore', 'pipe', 'pipe'] });
+  let buf = '', resultText = '', lastText = '', cost = 0, error = null, stderr = '';
+
+  child.stdout.on('data', chunk => {
+    log.write(chunk);
+    buf += chunk;
+    let i;
+    while ((i = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, i); buf = buf.slice(i + 1);
+      if (!line.trim()) continue;
+      let ev; try { ev = JSON.parse(line); } catch { continue; }
+      if (ev.type === 'system' && ev.subtype === 'init' && ev.session_id) onSession?.(ev.session_id);
+      if (ev.type === 'assistant') {
+        for (const b of ev.message?.content || []) {
+          if (b.type === 'text' && b.text.trim()) {
+            lastText = b.text;
+            const first = b.text.replace(/```[\s\S]*?```/g, '').trim().split('\n')[0].slice(0, 160);
+            if (first) onStep?.(first, true);
+          } else if (b.type === 'tool_use') {
+            onStep?.(friendlyTool(b.name, b.input), false);
+          }
+        }
+      }
+      if (ev.type === 'user' && onImage) {
+        for (const b of ev.message?.content || []) {
+          if (b.type !== 'tool_result' || !Array.isArray(b.content)) continue;
+          for (const c of b.content) if (c.type === 'image' && c.source?.data) onImage(c.source);
+        }
+      }
+      if (ev.type === 'result') {
+        resultText = ev.result || lastText;
+        cost = ev.total_cost_usd || 0;
+        if (ev.is_error) error = ev.result || ev.subtype || 'error';
+        if (ev.session_id) onSession?.(ev.session_id);
+      }
+    }
+  });
+  child.stderr.on('data', d => { stderr += d; });
+  child.on('error', e => { error = e.message; });
+  child.on('close', code => {
+    log.end();
+    if (!resultText && !error && code !== 0) error = stderr.slice(-400) || `exited with code ${code}`;
+    onDone({ text: resultText || lastText, cost, error, stopped: !!child.__stopped });
+  });
+  return child;
+}
+
+// ---------- startup & autopilot ----------
+export function recover() {
+  update(s => {
+    for (const t of s.tasks) if (t.status === 'working') {
+      t.status = 'queued';
+      if (t.sessionId) t.resumeWith = 'The app restarted while you were working. Carry on from where you were.';
+    }
+    s.leadStep = null;
+  });
+}
+
+/** "Keep improving": when a game has been quiet, the Lead plans its next batch. */
+export function autopilot() {
+  const s = getState();
+  if (s.settings.paused) return;
+  const quietMs = (Number(s.settings.autoQuietMinutes) || 15) * 60_000;
+  for (const g of s.games) {
+    if (!g.keepImproving || g.finished || g.stage === 'idea') continue;
+    const mine = s.tasks.filter(t => t.gameId === g.id);
+    if (mine.some(t => ['queued', 'working', 'question'].includes(t.status))) continue;
+    const last = Math.max(0, ...mine.map(t => Date.parse(t.endedAt || t.createdAt) || 0));
+    if (Date.now() - last < quietMs) continue;
+    queueTask({
+      agent: 'lead', gameId: g.id, origin: 'auto',
+      title: `Plan the next batch for ${g.name}`,
+      brief: 'Read design.md, NOTES.md and recent review verdicts. Pick the 1-3 most valuable next jobs for this stage and hand them out in "tasks". If the game is complete for its stage, say so and move "stage" on.',
+    });
+  }
+}

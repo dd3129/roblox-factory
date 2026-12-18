@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Game Factory</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <aside id="side">
+    <div class="brand"><span class="logo">GF</span><div><b>Game Factory</b><small>your Roblox studio</small></div></div>
+    <nav id="nav"></nav>
+    <div class="side-foot">
+      <a href="#/settings" data-page="settings">Settings</a>
+      <div id="working" class="working"></div>
+    </div>
+  </aside>
+  <div id="mainwrap">
+    <header id="top">
+      <select id="switcher" title="Game switcher"></select>
+      <span class="crumb" id="crumb"></span>
+      <span class="spacer"></span>
+      <button id="pauseBtn" class="ghost"></button>
+      <button id="newTaskBtn" class="primary">+ New task</button>
+    </header>
+    <main id="page"></main>
+  </div>
+  <div id="modal" class="modal hidden"><div class="modal-card" id="modalCard"></div></div>
+  <script src="/app.js" type="module"></script>
+</body>
+</html>
