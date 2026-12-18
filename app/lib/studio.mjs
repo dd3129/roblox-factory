@@ -5,7 +5,17 @@ import fs from 'node:fs';
 
 export const STUDIO_MCP_BIN = '/Applications/RobloxStudio.app/Contents/MacOS/StudioMCP';
 
-export function listStudios({ timeoutMs = 15000 } = {}) {
+let cache = null, cacheAt = 0, inflight = null;
+
+/** Cached for 60 s (asking Studio takes a few seconds). */
+export function listStudios({ timeoutMs = 15000, fresh = false } = {}) {
+  if (!fresh && cache && Date.now() - cacheAt < 60_000) return Promise.resolve(cache);
+  if (inflight) return inflight;
+  inflight = askStudios(timeoutMs).then(r => { cache = r; cacheAt = Date.now(); inflight = null; return r; });
+  return inflight;
+}
+
+function askStudios(timeoutMs) {
   return new Promise(resolve => {
     if (!fs.existsSync(STUDIO_MCP_BIN)) return resolve({ ok: false, error: 'Roblox Studio is not installed', studios: [] });
     const p = spawn(STUDIO_MCP_BIN, [], { stdio: ['pipe', 'pipe', 'ignore'] });

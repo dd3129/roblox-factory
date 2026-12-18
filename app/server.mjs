@@ -7,9 +7,10 @@ import {
   ROOT, STUDIO, getState, update, onChange, readFeed, readChat, clearChat, feed, now,
 } from './lib/store.mjs';
 import { listStudios } from './lib/studio.mjs';
+import { TARGETS, refresh, readSnapshots, attention, universeFromPlace, startLiveLoop } from './lib/liveops.mjs';
 import { createGame, gameDir, refreshClaudeMd, STAGES } from './lib/games.mjs';
 import {
-  AGENTS, queueTask, stopTask, sendBack, answerQuestion, chatWithLead, tick, recover, autopilot,
+  AGENTS, queueTask, stopTask, sendBack, answerQuestion, chatWith, tick, recover, autopilot,
   readRules, writeRules, addRule, isLeadBusy, STUDIO_MCP_BIN,
 } from './lib/runner.mjs';
 
@@ -52,14 +53,99 @@ function safeJoin(base, rel) {
 const routes = {
   'GET /api/state': () => {
     const s = getState();
-    return { ...s, agents: AGENTS, stages: STAGES, leadBusy: isLeadBusy(), studio: STUDIO };
+    return { ...s, agents: AGENTS, stages: STAGES, leadBusy: isLeadBusy(), studio: STUDIO, targets: TARGETS };
   },
   'GET /api/feed': (q) => readFeed(Number(q.get('limit') || 80), q.get('game') || null),
   'GET /api/chat': (q) => readChat(q.get('agent') || 'lead'),
-  'POST /api/chat': (_, b) => { if (b.text?.trim()) chatWithLead(b.text.trim(), b.gameId || null); return { ok: true }; },
-  'POST /api/chat/clear': () => { clearChat('lead'); return { ok: true }; },
+  'POST /api/chat': (_, b) => { if (b.text?.trim()) chatWith(b.agent || 'lead', b.text.trim(), b.gameId || null); return { ok: true }; },
+  'POST /api/chat/clear': (_, b) => { clearChat(b.agent || 'lead'); return { ok: true }; },
+
+  // ---- pitches ----
+  'POST /api/pitches/hunt': (_, b) => {
+    const kinds = (b.kinds || []).filter(Boolean);
+    const brief = [
+      `Find my next game. Pitch 3 games.`,
+      kinds.length ? `Kinds of game I want: ${kinds.join(', ')}.` : 'Any kind of game that is working right now.',
+      b.note ? `Also: ${b.note}` : '',
+      b.likes ? `Games I like or want something like:\n${b.likes}` : '',
+      b.mustGrow ? 'Every pitch must follow a game whose players grew over 2+ days of charts.' : '',
+      b.mustEarn ? 'Every pitch must follow a game that is on Roblox\'s top-earning chart.' : '',
+    ].filter(Boolean).join('\n');
+    return queueTask({ agent: 'scout', gameId: null, title: kinds.length ? `Find my next game (${kinds.join(', ')})` : 'Find my next game', brief, origin: 'dev' });
+  },
+  'POST /api/pitches/idea': (_, b) => queueTask({ agent: 'scout', gameId: null, title: 'Score my idea', brief: `Score this idea of mine and turn it into one full pitch (same fields as always), with an honest score and what would make it stronger:\n${b.text || ''}`, origin: 'dev' }),
+  'POST /api/pitches/verdict': (_, b) => {
+    const p = getState().pitches.find(x => x.id === b.id);
+    if (!p) return null;
+    if (b.verdict === 'approve') {
+      const g = createGame({ name: b.name || p.title, pitch: `${p.hook || ''}\nFollows: ${p.basedOn || ''}. Ours: ${p.different || ''}`, look: p.look || 'Stud' });
+      update(s => { const x = s.pitches.find(y => y.id === p.id); x.status = 'approved'; x.gameId = g.id; x.decidedAt = now(); });
+      queueTask({ agent: 'designer', gameId: g.id, title: 'Write the design doc', origin: 'dev', brief: `Write design.md from this approved pitch.${b.note ? `\nThe dev's note: ${b.note}` : ''}\n\n${JSON.stringify(p, null, 2)}` });
+      return { gameId: g.id };
+    }
+    if (b.verdict === 'changes') {
+      update(s => { const x = s.pitches.find(y => y.id === p.id); x.status = 'changes'; x.note = b.note; x.decidedAt = now(); });
+      return queueTask({ agent: 'scout', title: `Rework pitch: ${p.title}`, origin: 'dev', brief: `The dev wants changes to this pitch: ${b.note || ''}\nReturn the improved version in "pitches".\n\n${JSON.stringify(p, null, 2)}` });
+    }
+    return update(s => { const x = s.pitches.find(y => y.id === p.id); x.status = 'declined'; x.note = b.note || ''; x.decidedAt = now(); return { ok: true }; });
+  },
+
+  // ---- live numbers ----
+  'GET /api/live': (q) => {
+    const g = getState().games.find(x => x.id === q.get('game'));
+    if (!g) return null;
+    return { snapshots: readSnapshots(g.id, 400), attention: attention(g), targets: TARGETS, manual: g.manual || {}, fixes: g.fixes || [] };
+  },
+  'GET /api/live/summary': () => {
+    const out = {};
+    for (const g of getState().games) {
+      const snaps = readSnapshots(g.id, 60);
+      out[g.id] = { last: snaps[snaps.length - 1] || null, attention: attention(g), spark: snaps.slice(-48).map(x => x.playing) };
+    }
+    return out;
+  },
+  'POST /api/live/refresh': (_, b) => refresh(b.gameId || null),
+  'POST /api/live/link': async (_, b) => {
+    const m = String(b.link || '').match(/games\/(\d+)/) || String(b.link || '').match(/^(\d+)$/);
+    if (!m) return { ok: false, error: 'Paste the game link from roblox.com (it has /games/<number>/ in it).' };
+    const universeId = await universeFromPlace(m[1]);
+    if (!universeId) return { ok: false, error: 'Roblox could not find that game.' };
+    update(s => { const g = s.games.find(x => x.id === b.gameId); if (g) { g.placeId = m[1]; g.universeId = universeId; setTimeout(() => refreshClaudeMd(g), 0); } });
+    await refresh(b.gameId);
+    return { ok: true, universeId };
+  },
+  'POST /api/live/manual': (_, b) => update(s => { const g = s.games.find(x => x.id === b.gameId); if (g) g.manual = { ...(g.manual || {}), ...b.values, at: now() }; return { ok: true }; }),
+  'POST /api/live/fix': (_, b) => update(s => {
+    const g = s.games.find(x => x.id === b.gameId); if (!g || !b.text) return null;
+    (g.fixes ||= []).push({ id: Math.random().toString(36).slice(2, 9), text: b.text, why: b.why || '', at: now(), checkAt: new Date(Date.now() + 72 * 3600e3).toISOString(), result: '' });
+    return { ok: true };
+  }),
+  'POST /api/live/fix-result': (_, b) => update(s => {
+    const g = s.games.find(x => x.id === b.gameId); const f = g?.fixes?.find(x => x.id === b.id);
+    if (f) { f.result = b.result; f.resultAt = now(); }
+    return { ok: true };
+  }),
+
+  // ---- help checklist ----
+  'GET /api/help': async () => {
+    const s = getState();
+    const st = await listStudios();
+    const hasRefs = s.games.some(g => { try { return fs.readdirSync(path.join(gameDir(g), 'references')).length > 0; } catch { return false; } });
+    const rules = Object.values(readRules()).some(t => t.trim());
+    return [
+      { id: 'studio', title: 'Install Roblox Studio', done: fs.existsSync('/Applications/RobloxStudio.app'), how: 'Download it from create.roblox.com, open it once and sign in.' },
+      { id: 'mcp', title: 'Connect your agents to Studio', done: st.studios.length > 0, how: 'In Studio, open a place, then Assistant (✨ top right) > … > Manage MCP Servers > turn on "Enable Studio as MCP server". Keep a place open.' },
+      { id: 'game', title: 'Start your first game', done: s.games.length > 0, how: 'Pitches > Find my next game, or + New game.' },
+      { id: 'lead', title: 'Talk to the Lead', done: readChat('lead').length > 0, how: 'Say what you want in plain words. The Lead hands it to the right agent.' },
+      { id: 'link', title: 'Link each game to its Studio window', done: s.games.some(g => g.placeName && g.placeName !== g.name) || s.games.some(g => st.studios.some(x => x.name === g.placeName)), how: 'Game page > Find open Studio windows > Use "…". One Studio window per game.' },
+      { id: 'refs', title: 'Add references', done: hasRefs, how: 'Game page > References: 10-30 screenshots and a 3-10 minute video of the hit you follow. Agents can\'t play other games: what you show is what they see.' },
+      { id: 'review', title: 'Approve or send back work in Review', done: s.reviews.some(r => r.status !== 'waiting'), how: 'Your verdicts teach the agents your taste.' },
+      { id: 'rules', title: 'Set a rule for your agents', done: rules, how: 'Tell the Lead how you like things done and end with "make sure the agents know".' },
+      { id: 'live', title: 'Link a published game for live numbers', done: s.games.some(g => g.universeId), how: 'After you publish from Studio: game page > Live numbers > paste the roblox.com link.' },
+    ];
+  },
   'GET /api/setup': () => setup(),
-  'GET /api/studios': () => listStudios(),
+  'GET /api/studios': (q) => listStudios({ fresh: q.get('fresh') === '1' }),
   'GET /api/rules': () => readRules(),
   'POST /api/rules': (_, b) => { writeRules(b.agent, b.text || ''); return { ok: true }; },
   'POST /api/rules/add': (_, b) => { addRule(b.agent || 'all', b.text || ''); return { ok: true }; },
@@ -170,6 +256,7 @@ const server = http.createServer(async (req, res) => {
 recover();
 setInterval(tick, 3000);
 setInterval(autopilot, 120_000);
+startLiveLoop();
 server.listen(PORT, '127.0.0.1', () => {
   console.log(`Roblox Game Factory running: http://localhost:${PORT}`);
   console.log(`Studio folder: ${STUDIO}`);

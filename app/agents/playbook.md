@@ -36,5 +36,5 @@ Add lessons here over time. Keep each one to a line or two.
 - Read the console output after every playtest. Zero errors before calling it done.
 
 ## Never
-- Copy a game's name, art, UI layout, item list or code. Reuse the loop, never the look.
+- Use a hit's name, art, characters, items, exact look or code. Following its gameplay closely is fine.
 - Publish, make public, spend, or message players. The dev does that.

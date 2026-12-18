@@ -134,6 +134,10 @@ function applyFactory(data, { agent, gameId, taskId }) {
       if (!fs.existsSync(abs)) continue;
       st.reviews.push({ id: id(), gameId, taskId, agent, title: r.title || path.basename(r.file), file: r.file, status: 'waiting', at: now() });
     }
+    for (const p of data.pitches || []) {
+      if (!p?.title) continue;
+      (st.pitches ||= []).push({ id: id(), ...p, status: 'waiting', at: now(), fromTask: taskId });
+    }
     for (const t of data.todo || []) st.todos.push({ id: id(), gameId, agent, text: String(t), done: false, at: now() });
     if (data.stage && g && STAGES.includes(data.stage)) g.stage = data.stage;
   });
@@ -274,36 +278,43 @@ function startTask(task) {
   running.set(task.id, child);
 }
 
-// ---------- the Lead's chat (answers right away, not queued) ----------
-let leadBusy = false;
-export function isLeadBusy() { return leadBusy; }
+// ---------- chats with any agent (answer right away, not queued) ----------
+const chatBusy = {}; // agent -> step text while answering
+export function chatStatus() { return chatBusy; }
+export const isLeadBusy = () => 'lead' in chatBusy;
 
-export function chatWithLead(text, gameId = null) {
-  addChat('lead', { from: 'dev', text, gameId });
-  if (leadBusy) { addChat('lead', { from: 'system', text: 'The Lead is still answering. Your message is saved; send again when it replies.' }); return; }
-  leadBusy = true;
+export function chatWith(agentId, text, gameId = null) {
+  const a = agentById[agentId] || agentById.lead;
+  addChat(a.id, { from: 'dev', text, gameId });
+  if (a.id in chatBusy) { addChat(a.id, { from: 'system', text: `${a.name} is still answering. Your message is saved; send again when it replies.` }); return; }
+  chatBusy[a.id] = 'Thinking';
   const s = getState();
-  const sid = s.chatSessions?.lead || null;
   const g = s.games.find(x => x.id === gameId);
-  const prompt = `${studioSummary()}\n${g ? `The dev is looking at the game "${g.name}" (id ${g.id}).\n` : ''}\nThe dev says:\n${text}\n\nReply in plain short words. Then the factory block (use "tasks" with a "gameId" on each task to hand out work).`;
-  update(st => { st.leadStep = 'Thinking'; });
+  const key = `${a.id}:${g ? g.id : 'studio'}`; // sessions belong to a folder, so one per agent per game
+  const sid = s.chatSessions?.[key] || null;
+  const handoff = a.id === 'lead'
+    ? 'Then the factory block (use "tasks" with a "gameId" on each task to hand out work).'
+    : 'This is a chat: answer questions directly. For real work, put a task in the factory block (to yourself or another agent) instead of doing a big change here.';
+  const prompt = `${studioSummary()}\n${g ? `The dev is looking at the game "${g.name}" (id ${g.id}). Game folder: ${gameDir(g)}\n` : ''}\nThe dev says:\n${text}\n\nReply in plain short words. ${handoff}`;
+  update(st => { st.chatBusy = { ...chatBusy }; });
   runClaude({
-    prompt, system: systemPrompt('lead'), cwd: STUDIO, effort: agentById.lead.effort,
-    resumeId: sid, logName: `lead-${Date.now()}`,
-    onSession: newSid => update(st => { st.chatSessions = { ...(st.chatSessions || {}), lead: newSid }; }),
-    onStep: t => update(st => { st.leadStep = t; }),
+    prompt, system: systemPrompt(a.id), cwd: g ? gameDir(g) : STUDIO, effort: a.effort,
+    resumeId: sid, logName: `chat-${a.id}-${Date.now()}`,
+    onSession: newSid => update(st => { st.chatSessions = { ...(st.chatSessions || {}), [key]: newSid }; }),
+    onStep: t => { chatBusy[a.id] = t; update(st => { st.chatBusy = { ...chatBusy }; }); },
     onDone: ({ text, error }) => {
-      leadBusy = false;
-      update(st => { st.leadStep = null; });
+      delete chatBusy[a.id];
+      update(st => { st.chatBusy = { ...chatBusy }; });
       const { clean, data } = parseFactory(text);
-      if (error && !clean) { addChat('lead', { from: 'system', text: `Lead failed: ${error}` }); return; }
+      if (error && !clean) { addChat(a.id, { from: 'system', text: `${a.name} failed: ${error}` }); return; }
       let newGameId = gameId;
-      try { newGameId = applyFactory(data, { agent: 'lead', gameId, taskId: null }) || gameId; } catch (e) { console.error(e); }
+      try { newGameId = applyFactory(data, { agent: a.id, gameId, taskId: null }) || gameId; } catch (e) { console.error(e); }
       const handed = (data?.tasks || []).map(t => `${agentById[t.agent]?.name || t.agent}: ${t.title}`);
-      addChat('lead', { from: 'lead', text: clean || data?.summary || '(no reply)', handed, gameId: newGameId });
+      addChat(a.id, { from: 'agent', text: clean || data?.summary || '(no reply)', handed, gameId: newGameId });
     },
   });
 }
+export const chatWithLead = (text, gameId) => chatWith('lead', text, gameId);
 
 // ---------- spawning claude ----------
 function runClaude({ prompt, system, cwd, effort, resumeId, logName, onSession, onStep, onDone, onImage }) {
@@ -378,7 +389,7 @@ export function recover() {
       t.status = 'queued';
       if (t.sessionId) t.resumeWith = 'The app restarted while you were working. Carry on from where you were.';
     }
-    s.leadStep = null;
+    s.chatBusy = {};
   });
 }
 

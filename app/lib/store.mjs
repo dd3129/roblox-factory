@@ -19,6 +19,7 @@ const EMPTY = {
   reviews: [],
   todos: [],
   questions: [],
+  pitches: [],
   settings: { maxAgents: 2, paused: false, model: '', autoQuietMinutes: 15 },
 };
 
@@ -101,5 +102,9 @@ export function readChat(agent, limit = 200) {
 export function clearChat(agent) {
   const f = chatFile(agent);
   if (fs.existsSync(f)) fs.renameSync(f, f.replace(/\.jsonl$/, `.${Date.now()}.jsonl`));
-  update(s => { s.chatSessions = { ...(s.chatSessions || {}), [agent]: null }; });
+  update(s => {
+    const keep = {};
+    for (const [k, v] of Object.entries(s.chatSessions || {})) if (!k.startsWith(`${agent}:`) && k !== agent) keep[k] = v;
+    s.chatSessions = keep;
+  });
 }

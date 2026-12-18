@@ -8,24 +8,28 @@
 </head>
 <body>
   <aside id="side">
-    <div class="brand"><span class="logo">GF</span><div><b>Game Factory</b><small>your Roblox studio</small></div></div>
+    <div class="brand"><span class="logo">GF</span><div class="brand-text"><b>Game Factory</b><small>your Roblox studio</small></div></div>
+    <button id="searchBtn" class="search"><span>Search or jump to…</span><kbd>⌘K</kbd></button>
     <nav id="nav"></nav>
     <div class="side-foot">
-      <a href="#/settings" data-page="settings">Settings</a>
+      <nav id="navFoot"></nav>
       <div id="working" class="working"></div>
     </div>
   </aside>
   <div id="mainwrap">
     <header id="top">
-      <select id="switcher" title="Game switcher"></select>
+      <select id="switcher" title="Show one game or all games"></select>
       <span class="crumb" id="crumb"></span>
       <span class="spacer"></span>
+      <span id="studioPill" class="pill" title="Roblox Studio windows the agents can reach"></span>
       <button id="pauseBtn" class="ghost"></button>
       <button id="newTaskBtn" class="primary">+ New task</button>
     </header>
     <main id="page"></main>
   </div>
   <div id="modal" class="modal hidden"><div class="modal-card" id="modalCard"></div></div>
+  <div id="palette" class="modal hidden"><div class="palette"><input id="palInput" placeholder="Go to a page, talk to an agent, open a game…" autocomplete="off"><div id="palList"></div></div></div>
+  <div id="toasts"></div>
   <script src="/app.js" type="module"></script>
 </body>
 </html>
