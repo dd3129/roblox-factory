@@ -7,6 +7,8 @@ import { setTimeout as wait } from 'node:timers/promises';
 
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-test-'));
 process.env.FACTORY_STUDIO = temp;
+const { STUDIO_MCP_BIN } = await import('../lib/studio.mjs');
+const permission = 'mcp_servers.Roblox_Studio.tools.execute_luau.approval_mode="approve"';
 const { getState, update, readChat } = await import('../lib/store.mjs');
 const { nextProvider, queueTask, tick, sendBack, chatWith } = await import('../lib/runner.mjs');
 after(async () => {
@@ -66,6 +68,7 @@ test('handoff keeps the brief, isolates sessions and resumes Codex', async () =>
   assert.equal(task.codexTokens, 13);
   const args = () => fs.readFileSync(path.join(temp, 'codex.args'), 'utf8');
   assert.match(args(), /Check phone/);
+  assert.equal(args().includes(permission), fs.existsSync(STUDIO_MCP_BIN));
   assert.match(args(), /use green/);
   const claudeArgs = fs.readFileSync(path.join(temp, 'claude.args'), 'utf8');
   for (const skill of ['roblox-idea-scout', 'roblox-game-setup', 'roblox-deep-research']) {
@@ -79,6 +82,7 @@ test('handoff keeps the brief, isolates sessions and resumes Codex', async () =>
   await until(() => task.status === 'back');
   assert.match(args(), /resume\ncodex-id/);
   assert.match(args(), /Try again/);
+  assert.equal(args().includes(permission), fs.existsSync(STUDIO_MCP_BIN));
   assert.equal(task.codexTokens, 26);
 });
 
@@ -102,6 +106,7 @@ test('chat switches once and ordinary errors do not switch', async () => {
   update(s => {s.codexLimitUntil = null;});
   chatWith('lead','hello');
   await until(() => readChat('lead').length === 2);
+  assert.ok(!fs.readFileSync(path.join(temp, 'codex.args'), 'utf8').includes(permission));
   assert.deepEqual(readChat('lead').map(m => m.text), ['hello','verified']);
   cli('codex', [{type:'turn.failed',error:{message:'invalid command'}}]);
   const task = queueTask({agent:'tester',title:'retry'});
@@ -119,4 +124,16 @@ test('Codex planning jobs use the higher effort assigned to Claude planners', as
   assert.ok(args.includes('model_reasoning_effort="high"'));
   assert.ok(args.includes('web_search="live"'));
   assert.ok(!args.includes('mcp_servers.Roblox_Studio.command'));
+});
+
+test('only game-specific test jobs receive Studio script approval', async () => {
+  cli('codex', ok);
+  update(s => { s.settings.provider = 'codex'; });
+  for (const gameId of ['demo', null]) {
+    const task = queueTask({agent:'tester', gameId, title:'Studio check', next:true});
+    await until(() => task.status === 'back');
+    const args = fs.readFileSync(path.join(temp, 'codex.args'), 'utf8');
+    assert.equal(args.includes(permission), Boolean(gameId && fs.existsSync(STUDIO_MCP_BIN)));
+    assert.ok(args.includes('workspace-write'));
+  }
 });

@@ -6,13 +6,15 @@ import { LOG_DIR, ROOT } from './store.mjs';
 import { STUDIO_MCP_BIN } from './studio.mjs';
 import { TOOLS_BIN } from './games.mjs';
 
-export function runCodex({ prompt, system, cwd, effort, resumeId, logName, onSession, onStep, onDone, onImage, studio = false, research }) {
+export function runCodex({ prompt, system, cwd, effort, resumeId, logName, onSession, onStep, onDone, onImage, studio = false, allowStudioScripts = false, research }) {
   const args = ['exec', '--json', '--skip-git-repo-check', '--ignore-user-config', '--sandbox', 'workspace-write'];
   // Keep unrelated personal servers out of unattended jobs while matching the game rules.
   args.push('-c', 'project_doc_fallback_filenames=["CLAUDE.md"]', '-c', 'project_doc_max_bytes=65536');
   if (effort) args.push('-c', 'model_reasoning_effort=' + JSON.stringify(effort));
   if (studio && fs.existsSync(STUDIO_MCP_BIN)) {
     args.push('-c', 'mcp_servers.Roblox_Studio.command=' + JSON.stringify(STUDIO_MCP_BIN));
+    // Background jobs cannot answer an interactive MCP approval prompt.
+    if (allowStudioScripts) args.push('-c', 'mcp_servers.Roblox_Studio.tools.execute_luau.approval_mode="approve"');
   }
   if (research) {
     args.push('-c', 'web_search="live"');

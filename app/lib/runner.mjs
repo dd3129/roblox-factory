@@ -325,6 +325,7 @@ ${previous === provider ? task.resumeWith || '' : 'Starting a new session with t
   feed({ agent: task.agent, gameId: task.gameId, taskId: task.id, text: `Started with ${names[provider]}: ${task.title}` });
   const child = engines[provider]({
     prompt, system: systemPrompt(task.agent), cwd, effort: agent.effort,
+    allowStudioScripts: Boolean(g && ['builder', 'tester'].includes(task.agent)),
     resumeId, logName: task.id, studio: !SIDE_AGENTS.has(task.agent), research: SIDE_AGENTS.has(task.agent),
     onSession: sid => setTask(task.id, { sessionId: sid }),
     onImage: src => {
