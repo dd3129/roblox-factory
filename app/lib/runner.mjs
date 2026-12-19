@@ -4,6 +4,7 @@
 //   It stops when a job fails twice or asks the dev a question.
 // - the side line (lead, scout, designer, liveops): one job at a time, without Studio, beside the main line.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import {
@@ -83,9 +84,21 @@ export function writeRules(agent, text) {
   fs.writeFileSync(path.join(RULES_DIR, `${agent}.md`), text);
 }
 
+// Game folders are separate repositories. Automatic discovery can stop there.
+const factoryMemory = path.join(os.homedir(), '.claude', 'projects', ROOT.replace(/[/.]/g, '-'), 'memory');
+const projectSkills = path.join(ROOT, '.claude', 'skills');
+
 function systemPrompt(agentId) {
   const a = agentById[agentId];
-  return `${PROTOCOL}\n\n# Your role: ${a.name}\n${a.prompt}${rulesFor(agentId)}`;
+  const skills = fs.existsSync(projectSkills) ? fs.readdirSync(projectSkills).sort()
+    .map(name => path.join(projectSkills, name, 'SKILL.md')).filter(file => fs.existsSync(file)) : [];
+  const index = path.join(factoryMemory, 'MEMORY.md');
+  const shared = [
+    skills.length && 'Use the relevant project skill by reading its file directly if unavailable by name.\n' + skills.join('\n'),
+    fs.existsSync(index) && `Shared factory memory index: ${index}. Read relevant entries before working.`,
+    'For a game job, check the relevant design.md sections and existing code before deciding. Preserve approved design choices. Record new decisions and unfinished checks in NOTES.md.',
+  ].filter(Boolean).join('\n');
+  return `${PROTOCOL}\n\n# Shared factory instructions\n${shared}\n\n# Your role: ${a.name}\n${a.prompt}${rulesFor(agentId)}`;
 }
 
 function studioSummary() {
@@ -95,6 +108,16 @@ function studioSummary() {
     return `- ${g.name} [id ${g.id}] stage=${g.stage}${g.finished ? ' (finished)' : ''}, place="${g.placeName}", open jobs: ${open.map(t => `${t.agent}: ${t.title} (${t.status})`).join('; ') || 'none'}`;
   }).join('\n') || '- no games yet';
   return `Studio right now:\n${games}`;
+}
+
+function gameContext(g) {
+  // Give each worker the same current brief and recent decisions, even on a fresh thread.
+  return g ? ['CLAUDE.md', 'NOTES.md'].map(file => {
+    const p = path.join(gameDir(g), file);
+    if (!fs.existsSync(p)) return '';
+    const body = fs.readFileSync(p, 'utf8');
+    return `\n\n${file} (read the full file if truncated)\n${file === 'NOTES.md' ? body.slice(-8000) : body.slice(0, 8000)}`;
+  }).join('') : '';
 }
 
 function taskPrompt(task) {
@@ -108,13 +131,7 @@ function taskPrompt(task) {
   const others = s.tasks.filter(t => g && t.gameId === g.id && t.id !== task.id && ['queued', 'working', 'question', 'failed'].includes(t.status));
   const line = others.length ? `\n\nJobs already in line for this game (do not hand these out again):\n${others.map(t => `- ${t.agent}: ${t.title}`).join('\n')}` : '';
   const side = g && SIDE_AGENTS.has(task.agent) ? '\nThis job has no Studio access and may run while the Builder works: do not change files in src/.' : '';
-  // Give each worker the same current brief and recent decisions, even on a fresh thread.
-  const context = g ? ['CLAUDE.md', 'NOTES.md'].map(file => {
-    const p = path.join(gameDir(g), file);
-    if (!fs.existsSync(p)) return '';
-    const body = fs.readFileSync(p, 'utf8');
-    return `\n\n${file} (read the full file if truncated)\n${file === 'NOTES.md' ? body.slice(-8000) : body.slice(0, 8000)}`;
-  }).join('') : '';
+  const context = gameContext(g);
   return `${where}${past}${mcp}${side}${line}${context}\n\n# Task: ${task.title}\n${task.brief || ''}${task.lead ? `\n\nLead's note: ${task.lead}` : ''}`;
 }
 
@@ -391,7 +408,7 @@ function startChat(a, text, gameId) {
   const handoff = a.id === 'lead'
     ? 'Then the factory block (use "tasks" with a "gameId" on each task to hand out work).'
     : 'This is a chat: answer questions directly. For real work, put a task in the factory block (to yourself or another agent) instead of doing a big change here.';
-  const prompt = `${studioSummary()}\n${g ? `The dev is looking at the game "${g.name}" (id ${g.id}). Game folder: ${gameDir(g)}\n` : ''}\nThe dev says:\n${text}\n\nReply in plain short words. ${handoff}`;
+  const prompt = `${studioSummary()}\n${g ? `The dev is looking at the game "${g.name}" (id ${g.id}). Game folder: ${gameDir(g)}${gameContext(g)}\n` : ''}\nThe dev says:\n${text}\n\nReply in plain short words. ${handoff}`;
   update(st => { st.chatBusy = { ...chatBusy }; });
   const recent = readChat(a.id).slice(0, -1).filter(m => (m.gameId || null) === gameId && m.from !== 'system')
     .slice(-8).map(m => m.from + ': ' + String(m.text).slice(0, 1000)).join('\n');

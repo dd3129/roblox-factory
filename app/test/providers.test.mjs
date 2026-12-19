@@ -67,6 +67,13 @@ test('handoff keeps the brief, isolates sessions and resumes Codex', async () =>
   const args = () => fs.readFileSync(path.join(temp, 'codex.args'), 'utf8');
   assert.match(args(), /Check phone/);
   assert.match(args(), /use green/);
+  const claudeArgs = fs.readFileSync(path.join(temp, 'claude.args'), 'utf8');
+  for (const skill of ['roblox-idea-scout', 'roblox-game-setup', 'roblox-deep-research']) {
+    const source = '/.claude/skills/' + skill + '/SKILL.md';
+    assert.ok(args().includes(source) && claudeArgs.includes(source));
+  }
+  assert.ok(args().includes('model_reasoning_effort="medium"'));
+  assert.ok(args().includes('project_doc_fallback_filenames=["CLAUDE.md"]'));
   assert.doesNotMatch(args(), /claude-id/);
   sendBack(task.id, 'Try again');
   await until(() => task.status === 'back');
@@ -101,4 +108,15 @@ test('chat switches once and ordinary errors do not switch', async () => {
   await until(() => task.retried);
   assert.ok(task.notBefore);
   assert.equal(nextProvider(getState()), 'codex');
+});
+
+test('Codex planning jobs use the higher effort assigned to Claude planners', async () => {
+  cli('codex', ok);
+  update(s => {s.settings.provider = 'codex';});
+  const task = queueTask({agent:'designer',title:'Design'});
+  await until(() => task.status === 'back');
+  const args = fs.readFileSync(path.join(temp, 'codex.args'), 'utf8');
+  assert.ok(args.includes('model_reasoning_effort="high"'));
+  assert.ok(args.includes('web_search="live"'));
+  assert.ok(!args.includes('mcp_servers.Roblox_Studio.command'));
 });
