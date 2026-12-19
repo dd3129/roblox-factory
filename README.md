@@ -23,7 +23,8 @@ Every button you click turns into a job. Follow the arrows around.
   <img alt="A loop: you, dashboard, job line, agent. The agent works in the game folder and Roblox Studio. Results come back to you as reviews, questions, new jobs and notes." src="docs/diagrams/2-one-job-light.svg" width="100%">
 </picture>
 
-- **One job per game at a time**, so two agents never change the same game at once.
+- **One build job per game at a time**, so two agents never change the same game at once. A planning or research job can run beside it.
+- **It waits for you when it has to.** If a job fails twice or has a question, that game's build stops until you act.
 - **Two agents at most** across all games. You can change this in Settings.
 
 ## The six agents

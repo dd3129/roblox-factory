@@ -11,7 +11,9 @@ Local dashboard that runs a small team of Claude Code agents to build Roblox gam
 - Each agent job runs `claude -p` in the background, in that game's folder, on your Claude plan.
 - New game can start from a finished plan in `reports/` and can have two places (lobby + run). Its folder gets the tools, libraries and save system by itself.
 - "Start building" on the game page sends the Lead one build step at a time. Steps are headings like `### M0 — Tech spike` in `design.md`.
-- Only one job per game runs at a time (one game = one Studio window). "Agents at once" in Settings caps the total.
+- Each game runs one Builder or Tester job at a time (one game = one Studio window). One Lead, Scout, Designer or Liveops job can run beside it, without Studio. "Agents at once" in Settings caps the total.
+- A failed job is tried once more after 5 minutes. If it fails again, or has a question, that game's build waits for the dev.
+- Jobs already in line are not added twice. Fixes from the Builder or Tester go to the front of the line.
 - Agents finish with a `factory` JSON block; the app turns it into review items, to-dos, questions, follow-up tasks and stage changes.
 - Roblox Studio is reached through Roblox's built-in Studio MCP server (`/Applications/RobloxStudio.app/Contents/MacOS/StudioMCP`). Agents pick the right Studio window with `list_roblox_studios` + `studio_id`.
 

@@ -1,6 +1,8 @@
 // Runs agent jobs as headless Claude Code processes.
-// Rules: at most settings.maxAgents at once, and one job per game at a time (a "lane":
-// one game = one Studio window), so two agents never fight over the same Studio.
+// Rules: at most settings.maxAgents at once. Each game has two lines:
+// - the main line (builder, tester): one job at a time, because they share one Studio window and src/.
+//   It stops when a job fails twice or asks the dev a question.
+// - the side line (lead, scout, designer, liveops): one job at a time, without Studio, beside the main line.
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
@@ -22,6 +24,11 @@ export { STUDIO_MCP_BIN };
 const MCP_CONFIG = path.join(STUDIO, 'mcp.json');
 
 const running = new Map(); // taskId -> child process
+
+const SIDE_AGENTS = new Set(['lead', 'scout', 'designer', 'liveops']);
+const RETRY_MS = Number(process.env.FACTORY_RETRY_MS || 5 * 60_000); // wait before the one automatic retry
+const lineOf = t => `${t.gameId}:${SIDE_AGENTS.has(t.agent) ? 'side' : 'main'}`;
+const stopsLine = t => t.gameId && !SIDE_AGENTS.has(t.agent) && ['question', 'failed'].includes(t.status);
 
 // ---------- helpers ----------
 function studioMcpAvailable() { return fs.existsSync(STUDIO_MCP_BIN); }
@@ -80,7 +87,10 @@ function taskPrompt(task) {
     ? `Game: ${g.name} (id ${g.id}), stage ${g.stage}. Studio place to use: "${g.placeName}"${g.placeId ? ` (place id ${g.placeId})` : ''}.${lobbyName(g) ? ` Lobby place, only for lobby or teleport jobs: "${lobbyName(g)}".` : ''} Game folder: ${gameDir(g)}`
     : `Studio-wide job. Studio folder: ${STUDIO}`;
   const mcp = studioMcpAvailable() ? '' : '\nNote: Roblox Studio is not installed on this computer yet, so Studio tools are unavailable. Do file work only and add a todo if Studio is needed.';
-  return `${where}${mcp}\n\n# Task: ${task.title}\n${task.brief || ''}${task.lead ? `\n\nLead's note: ${task.lead}` : ''}\n\nEnd with the factory block.`;
+  const others = s.tasks.filter(t => g && t.gameId === g.id && t.id !== task.id && ['queued', 'working', 'question', 'failed'].includes(t.status));
+  const line = others.length ? `\n\nJobs already in line for this game (do not hand these out again):\n${others.map(t => `- ${t.agent}: ${t.title}`).join('\n')}` : '';
+  const side = g && SIDE_AGENTS.has(task.agent) ? '\nThis job has no Studio access and may run while the Builder works: do not change files in src/.' : '';
+  return `${where}${mcp}${side}${line}\n\n# Task: ${task.title}\n${task.brief || ''}${task.lead ? `\n\nLead's note: ${task.lead}` : ''}\n\nEnd with the factory block.`;
 }
 
 /** Pull the ```factory {...}``` block out of an agent reply. */
@@ -145,21 +155,41 @@ function applyFactory(data, { agent, gameId, taskId }) {
   for (const t of data.tasks || []) {
     if (!agentById[t.agent]) continue;
     const forGame = t.gameId || gameId || null;
-    queueTask({ agent: t.agent, gameId: forGame, title: t.title || 'Job', brief: t.brief || '', origin: 'agent', parentId: taskId });
+    const title = t.title || 'Job';
+    const twin = findRepeat({ agent: t.agent, gameId: forGame, title, parentId: taskId });
+    if (twin) {
+      feed({ agent, gameId: forGame, taskId: twin.id, text: `Skipped a repeat job: "${title}" (already in line as "${twin.title}")` });
+      continue;
+    }
+    // a follow-up from the main line (such as a fix after a failed test) runs before the jobs that build on it
+    const next = !!taskId && !SIDE_AGENTS.has(agent);
+    queueTask({ agent: t.agent, gameId: forGame, title, brief: t.brief || '', origin: 'agent', parentId: taskId, next, start: false });
   }
+  tick(); // only now, so the first job can see the whole line
   return gameId;
 }
 
 // ---------- tasks ----------
-export function queueTask({ agent, gameId = null, title, brief = '', origin = 'dev', parentId = null }) {
+/** An unfinished job for the same agent and game with the same title, or the same plan number ("M0.3: ..."). */
+function findRepeat({ agent, gameId, title, parentId }) {
+  const words = x => x.toLowerCase().replace(/[^a-z0-9.]+/g, ' ').trim();
+  const step = x => /^\s*(M\d+\.\d+[a-z]?)\b/i.exec(x)?.[1].toLowerCase();
+  return getState().tasks.find(t => t.id !== parentId && t.agent === agent && t.gameId === gameId
+    && ['queued', 'working', 'question', 'failed'].includes(t.status)
+    && (words(t.title) === words(title) || (step(title) && step(t.title) === step(title))));
+}
+
+/** next: put it in front of the waiting jobs of its game, after earlier follow-ups from the same parent. */
+export function queueTask({ agent, gameId = null, title, brief = '', origin = 'dev', parentId = null, next = false, start = true }) {
   const task = update(s => {
     const t = { id: id(), agent, gameId, title, brief, origin, parentId, status: 'queued', createdAt: now(), notes: [] };
-    s.tasks.push(t);
+    const at = next && gameId ? s.tasks.findIndex(x => x.gameId === gameId && x.status === 'queued' && x.parentId !== parentId) : -1;
+    if (at >= 0) s.tasks.splice(at, 0, t); else s.tasks.push(t);
     return t;
   });
   const g = getState().games.find(x => x.id === gameId);
   feed({ agent, gameId, taskId: task.id, text: `Queued: ${title}${g ? '' : ''}` });
-  tick();
+  if (start) tick();
   return task;
 }
 
@@ -180,6 +210,8 @@ export function sendBack(taskId, note) {
     if (!t) return;
     t.status = 'queued';
     t.summary = null;
+    t.retried = false;
+    t.notBefore = null;
     // with a saved session the agent carries on; without one it starts over with the note
     if (t.sessionId) t.resumeWith = `The dev sent this back: ${note}`;
     else t.brief = `${t.brief || ''}\n\nThe dev's note: ${note}`;
@@ -208,13 +240,16 @@ export function tick() {
     if (s.settings.paused) return;
     const working = s.tasks.filter(t => t.status === 'working');
     let free = Math.max(1, Number(s.settings.maxAgents) || 1) - working.length;
-    const busyGames = new Set(working.map(t => t.gameId).filter(Boolean));
+    const busyLines = new Set(working.filter(t => t.gameId).map(lineOf));
+    const stopped = new Set(s.tasks.filter(stopsLine).map(lineOf));
     const busyAgentsNoGame = new Set(working.filter(t => !t.gameId).map(t => t.agent));
     for (const t of s.tasks.filter(x => x.status === 'queued')) {
       if (free <= 0) break;
-      if (t.gameId && busyGames.has(t.gameId)) continue; // lane busy
+      if (t.gameId && busyLines.has(lineOf(t))) continue;
+      if (t.gameId && stopped.has(lineOf(t)) && t.origin !== 'dev') continue; // waits for the dev; the dev's own new jobs may run
+      if (t.notBefore && Date.parse(t.notBefore) > Date.now()) { if (t.gameId) busyLines.add(lineOf(t)); continue; } // holds its place until the retry
       if (!t.gameId && busyAgentsNoGame.has(t.agent)) continue;
-      if (t.gameId) busyGames.add(t.gameId); else busyAgentsNoGame.add(t.agent);
+      if (t.gameId) busyLines.add(lineOf(t)); else busyAgentsNoGame.add(t.agent);
       free--;
       startTask(t);
     }
@@ -228,12 +263,12 @@ function startTask(task) {
   const agent = agentById[task.agent];
   const resume = task.sessionId && task.resumeWith;
   const prompt = resume ? `${task.resumeWith}\n\nEnd with the factory block.` : taskPrompt(task);
-  setTask(task.id, { status: 'working', startedAt: now(), lastStep: 'Starting', resumeWith: null });
+  setTask(task.id, { status: 'working', startedAt: now(), lastStep: 'Starting', resumeWith: null, notBefore: null });
   const captures = [];
   feed({ agent: task.agent, gameId: task.gameId, taskId: task.id, text: `Started: ${task.title}` });
   const child = runClaude({
     prompt, system: systemPrompt(task.agent), cwd, effort: agent.effort,
-    resumeId: resume ? task.sessionId : null, logName: task.id,
+    resumeId: resume ? task.sessionId : null, logName: task.id, studio: !(g && SIDE_AGENTS.has(task.agent)),
     onSession: sid => setTask(task.id, { sessionId: sid }),
     onImage: src => {
       if (!g) return;
@@ -255,9 +290,16 @@ function startTask(task) {
       const prevCost = getState().tasks.find(x => x.id === task.id)?.cost || 0;
       if (stopped) {
         setTask(task.id, { status: 'back', summary: 'You stopped it. Send back to carry on.', endedAt: now(), cost: prevCost + cost });
+      } else if (error && !task.retried) {
+        const saved = getState().tasks.find(x => x.id === task.id)?.sessionId;
+        setTask(task.id, {
+          status: 'queued', retried: true, notBefore: new Date(Date.now() + RETRY_MS).toISOString(), cost: prevCost + cost,
+          resumeWith: saved ? 'Your last run stopped with an error. Check what is already done, then carry on from there.' : null,
+        });
+        feed({ agent: task.agent, gameId: task.gameId, taskId: task.id, text: `Hit an error, trying once more soon: ${task.title}` });
       } else if (error) {
         setTask(task.id, { status: 'failed', summary: (clean || error).slice(0, 600), endedAt: now(), cost: prevCost + cost });
-        feed({ agent: task.agent, gameId: task.gameId, taskId: task.id, text: `Failed: ${task.title}` });
+        feed({ agent: task.agent, gameId: task.gameId, taskId: task.id, text: `Failed twice: ${task.title}.${stopsLine({ ...task, status: 'failed' }) ? ' The build waits for you.' : ''}` });
       } else {
         if (data) {
           data.review = (data.review || []).map(r => {
@@ -317,7 +359,7 @@ export function chatWith(agentId, text, gameId = null) {
 export const chatWithLead = (text, gameId) => chatWith('lead', text, gameId);
 
 // ---------- spawning claude ----------
-function runClaude({ prompt, system, cwd, effort, resumeId, logName, onSession, onStep, onDone, onImage }) {
+function runClaude({ prompt, system, cwd, effort, resumeId, logName, onSession, onStep, onDone, onImage, studio = true }) {
   writeMcpConfig();
   const s = getState();
   const args = [
@@ -326,11 +368,11 @@ function runClaude({ prompt, system, cwd, effort, resumeId, logName, onSession, 
     '--append-system-prompt', system,
     '--permission-mode', 'acceptEdits',
     '--allowedTools', 'Read', 'Write', 'Edit', 'Glob', 'Grep', 'WebSearch', 'WebFetch', 'Skill', 'TodoWrite',
-    'Bash(git:*)', 'Bash(ls:*)', 'Bash(sleep:*)', 'Bash(mkdir:*)', 'Bash(cp:*)', 'Bash(mv:*)', 'mcp__Roblox_Studio',
+    'Bash(git:*)', 'Bash(ls:*)', 'Bash(sleep:*)', 'Bash(mkdir:*)', 'Bash(cp:*)', 'Bash(mv:*)', ...(studio ? ['mcp__Roblox_Studio'] : []),
     // Roblox build tools. `rojo upload` is left out on purpose: agents never publish.
     'Bash(rojo build:*)', 'Bash(rojo sourcemap:*)', 'Bash(wally install:*)', 'Bash(blink:*)', 'Bash(lune run:*)',
     'Bash(selene:*)', 'Bash(stylua:*)', 'Bash(rokit install:*)',
-    '--strict-mcp-config', '--mcp-config', MCP_CONFIG,
+    '--strict-mcp-config', '--mcp-config', studio ? MCP_CONFIG : '{"mcpServers":{}}',
     '--add-dir', STUDIO, '--add-dir', path.join(ROOT, 'app', 'agents'), '--add-dir', path.join(ROOT, '.claude'),
   ];
   if (effort) args.push('--effort', effort);

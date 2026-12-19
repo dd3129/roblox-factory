@@ -153,7 +153,7 @@ def job(theme):
             "Roblox Studio, and the results come back to you.")
     top = [("you", "You", ["Click a button or", "answer a question"], "in your browser"),
            ("plan", "Dashboard", ["Shows your games,", "jobs and results"], "localhost:4317"),
-           ("make", "Job line", ["One job per game,", "two agents at most"], "lib/runner.mjs"),
+           ("make", "Job line", ["One build per game,", "two agents at most"], "lib/runner.mjs"),
            ("make", "Agent", ["Claude Code with", "one role and its rules"], "claude -p")]
     for k, (key, title, lines, code) in enumerate(top):
         x, you = M + k * (cw + gap), key == "you"
