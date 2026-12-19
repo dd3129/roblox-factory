@@ -393,6 +393,7 @@ function taskCard(t) {
     <span class="spacer"></span><span class="muted small-t">${esc(g?.name || 'Studio')} · ${ago(t.endedAt || t.startedAt || t.createdAt)}${t.cost ? ` · $${t.cost.toFixed(2)}` : ''}</span></div>
     ${t.status === 'working' ? `<div class="row muted small-t" style="margin-top:8px"><span class="spin"></span>${esc(t.lastStep || 'Starting')}</div>` : ''}
     ${t.status === 'queued' && t.notBefore ? '<div class="muted small-t" style="margin-top:8px">Hit an error. Trying once more in a few minutes.</div>' : ''}${t.summary ? `<div style="margin-top:8px">${md(t.summary)}</div>` : ''}${t.status === 'question' ? `<p><b>${esc(t.question?.text)}</b></p>` : ''}
+    ${t.codexStats ? `<div class="muted small-t">Codex · ${num(t.codexStats.fresh)} fresh input · ${num(t.codexStats.cached)} cached input · ${num(t.codexStats.output)} output · ${t.codexStats.studioCalls} Studio calls · ${t.codexStats.starts} starts</div>` : ''}
     ${t.evidence ? `<div class="muted small-t">Checks · ${esc(t.evidence)}</div>` : ''}
     ${t.brief ? `<details><summary class="muted small-t" style="cursor:pointer;margin-top:6px">Brief</summary><div class="muted" style="white-space:pre-wrap;margin-top:6px">${esc(t.brief)}</div></details>` : ''}
     ${t.full && t.full !== t.summary ? `<details><summary class="muted small-t" style="cursor:pointer;margin-top:4px">Full report</summary><div style="margin-top:6px">${md(t.full)}</div></details>` : ''}
@@ -741,7 +742,7 @@ async function settings() {
       <div class="grid3"><div><label>Agents at once</label><input id="sMax" type="number" min="1" max="6" value="${st.maxAgents}"></div>
       <div><label>Claude model (blank uses default)</label><input id="sModel" value="${esc(st.model)}"></div>
       <div><label>Keep improving: quiet minutes before next batch</label><input id="sQuiet" type="number" min="5" value="${st.autoQuietMinutes}"></div></div>
-      <div class="row" style="margin-top:14px"><button class="primary" id="sSave">Save</button><span class="muted small-t">Jobs · Claude $${spent.toFixed(2)} · Codex ${num(S.tasks.reduce((n,t) => n + (t.codexTokens || 0), 0))} tokens</span></div></div>
+      <div class="row" style="margin-top:14px"><button class="primary" id="sSave">Save</button><span class="muted small-t">Jobs · Claude $${spent.toFixed(2)} · Codex ${num(S.tasks.reduce((n,t) => n + (t.codexTokens || 0), 0))} tokens including cached input</span></div></div>
     <h2>Rules your agents always follow</h2><div class="card"><p class="muted small-t" style="margin-top:0">Also set from the Lead chat: end a message with "make sure the agents know".</p>
       <div class="row"><label style="margin:0">Rules for</label><select id="rAgent">${['all', ...S.agents.map(a => a.id)].map(a => `<option value="${a}">${a === 'all' ? 'Every agent' : esc(agent(a).name)}</option>`).join('')}</select></div>
       <textarea id="rText" rows="8" style="margin-top:10px" placeholder="- One rule per line"></textarea><div class="row" style="margin-top:10px"><button id="rSave">Save rules</button></div></div>

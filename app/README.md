@@ -20,6 +20,7 @@ Local dashboard that runs a small team of Claude Code or Codex agents to build R
 - The sidebar shows Codex account usage and the next provider. **Settings → Codex account usage** shows remaining percentages and local reset times. It checks every two minutes or when you click **Refresh usage**.
 - A full Codex window keeps new jobs off Codex until reset. Both providers retry after 30 minutes when a usage error has no known reset. Other errors use the usual retry.
 - A provider change starts a fresh session. Workers check saved files and Studio before continuing. The dashboard tracks Claude job costs and Codex job tokens separately.
+- **Tasks** shows each Codex job’s fresh input, cached input, output, Studio calls and process starts. Totals include cached tokens and do not measure subscription usage. Existing job logs supply earlier counts when available.
 - Jobs already in line are not added twice. Fixes from the Builder or Tester go to the front of the line.
 - A game Builder or Tester must report a passing outcome and evidence. Incomplete checks and unresolved Codex Studio approval errors hold the build. Use **Send back** to retry.
 - Agents finish with a `factory` JSON block; the app turns it into review items, to-dos, questions, follow-up tasks and stage changes.

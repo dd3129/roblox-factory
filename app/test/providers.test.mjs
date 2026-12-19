@@ -84,12 +84,16 @@ test('handoff keeps the brief, isolates sessions and resumes Codex', async () =>
   assert.ok(args().includes('model_reasoning_effort="medium"'));
   assert.ok(args().includes('project_doc_fallback_filenames=["CLAUDE.md"]'));
   assert.doesNotMatch(args(), /claude-id/);
+  cli('codex', [ok[0], ok[1], {type:'turn.completed',usage:{input_tokens:20,cached_input_tokens:12,output_tokens:6}}]);
   sendBack(task.id, 'Try again');
   await until(() => task.status === 'back');
   assert.match(args(), /resume\ncodex-id/);
   assert.match(args(), /Try again/);
   assert.equal(args().includes(permission), fs.existsSync(STUDIO_MCP_BIN));
   assert.equal(task.codexTokens, 26);
+  assert.equal(task.codexStats.cached, 12);
+  assert.equal(task.codexStats.fresh, 8);
+  assert.equal(task.codexStats.starts, 2);
 });
 
 test('both limits wait, next job returns to Claude without stale session', async () => {

@@ -24,7 +24,7 @@ import { STUDIO_MCP_BIN } from './studio.mjs';
 export { STUDIO_MCP_BIN };
 const MCP_CONFIG = path.join(STUDIO, 'mcp.json');
 
-import { runCodex } from './codex.mjs';
+import { runCodex, historicalUsage } from './codex.mjs';
 
 const engines = { claude: runClaude, codex: runCodex };
 const names = { claude: 'Claude', codex: 'Codex' };
@@ -135,7 +135,15 @@ function taskPrompt(task) {
   const line = others.length ? `\n\nJobs already in line for this game (do not hand these out again):\n${others.map(t => `- ${t.agent}: ${t.title}`).join('\n')}` : '';
   const side = g && SIDE_AGENTS.has(task.agent) ? '\nThis job has no Studio access and may run while the Builder works: do not change files in src/.' : '';
   const context = gameContext(g);
-  return `${where}${past}${mcp}${side}${line}${context}\n\n# Task: ${task.title}\n${task.brief || ''}${task.lead ? `\n\nLead's note: ${task.lead}` : ''}`;
+  const checks = [];
+  if (g && !SIDE_AGENTS.has(task.agent)) {
+    const exists = file => fs.existsSync(path.join(gameDir(g), file));
+    if (exists('tests/lune/run.luau')) checks.push('For local regression checks run lune run tests/lune/run once per change. Keep the summary and any failures.');
+    if (exists('tests/studio/FourPlayerRide.luau') && /four.player|4 players|74 mph|M0\.6/i.test(task.title + ' ' + task.brief)) {
+      checks.push('For the four-player 74 MPH ride use tests/studio/FourPlayerRide.luau on the Studio test server. Wait once as instructed, then read all four client logs and the server result. Still verify falls, jitter and driver response independently.');
+    }
+  }
+  return `${where}${past}${mcp}${side}${line}${context}\n${checks.join('\n')}\n\n# Task: ${task.title}\n${task.brief || ''}${task.lead ? `\n\nLead's note: ${task.lead}` : ''}`;
 }
 
 /** Pull the ```factory {...}``` block out of an agent reply. */
@@ -330,6 +338,7 @@ ${previous === provider ? task.resumeWith || '' : 'Starting a new session with t
   feed({ agent: task.agent, gameId: task.gameId, taskId: task.id, text: `Started with ${names[provider]}: ${task.title}` });
   const child = engines[provider]({
     prompt, system: systemPrompt(task.agent), cwd, effort: agent.effort,
+    previousStats: task.codexStats,
     allowStudioEdits: Boolean(g && task.agent === 'builder'),
     allowStudioScripts: Boolean(g && ['builder', 'tester'].includes(task.agent)),
     resumeId, logName: task.id, studio: !SIDE_AGENTS.has(task.agent), research: SIDE_AGENTS.has(task.agent),
@@ -348,10 +357,10 @@ ${previous === provider ? task.resumeWith || '' : 'Starting a new session with t
       setTask(task.id, { lastStep: text, ...(isTalk && !/hit your .*limit/i.test(text) ? { progress: text } : {}) });
       if (isTalk) feed({ agent: task.agent, gameId: task.gameId, taskId: task.id, text });
     },
-    onDone: ({ text, cost, tokens, error, stopped, limitUntil, denied = [] }) => {
+    onDone: ({ text, cost, usage, error, stopped, limitUntil, denied = [] }) => {
       running.delete(task.id);
       const { clean, data } = parseFactory(text);
-      if (tokens) setTask(task.id, { codexTokens: (task.codexTokens || 0) + tokens });
+      if (usage) setTask(task.id, usage);
       if (!error && !data?.summary) error = 'Missing factory report';
       const prevCost = getState().tasks.find(x => x.id === task.id)?.cost || 0;
       if (stopped) {
@@ -536,7 +545,9 @@ function runClaude({ prompt, system, cwd, effort, resumeId, logName, onSession, 
 // ---------- startup & autopilot ----------
 export function recover() {
   update(s => {
-    for (const t of s.tasks) if (t.status === 'working') {
+    for (const t of s.tasks) {
+      if (t.codexTokens && !t.codexStats) Object.assign(t, historicalUsage(t.id));
+      if (t.status !== 'working') continue;
       t.status = 'queued';
       if (t.sessionId) t.resumeWith = 'The app restarted while you were working. Carry on from where you were.';
     }

@@ -6,7 +6,49 @@ import { LOG_DIR, ROOT } from './store.mjs';
 import { STUDIO_MCP_BIN } from './studio.mjs';
 import { TOOLS_BIN } from './games.mjs';
 
-export function runCodex({ prompt, system, cwd, effort, resumeId, logName, onSession, onStep, onDone, onImage, studio = false, allowStudioScripts = false, allowStudioEdits = false, research }) {
+// Codex reports cumulative usage when a thread resumes. Keep its latest
+// snapshot, and add together only distinct threads belonging to this job.
+export function countEvent(stats, ev) {
+  if (ev.type === 'thread.started') {
+    stats.thread = ev.thread_id;
+    stats.starts++;
+  }
+  if (ev.type === 'item.completed' && ev.item?.type === 'mcp_tool_call' && ev.item.server === 'Roblox_Studio') {
+    stats.studioCalls++;
+  }
+  if (ev.type === 'turn.completed' && ev.usage) {
+    const u = ev.usage;
+    const input = u.input_tokens || 0;
+    const cached = Math.min(input, u.cached_input_tokens || 0);
+    stats.threads[stats.thread || 'unknown'] = { fresh: input - cached, cached, output: u.output_tokens || 0 };
+  }
+}
+
+export function jobStats(previous) {
+  return { threads: { ...previous?.threads }, starts: previous?.starts || 0, studioCalls: previous?.studioCalls || 0 };
+}
+
+export function usagePatch(stats) {
+  const totals = { fresh: 0, cached: 0, output: 0 };
+  for (const snapshot of Object.values(stats.threads)) {
+    for (const key of Object.keys(totals)) totals[key] += snapshot[key];
+  }
+  return { codexStats: { ...stats, ...totals }, codexTokens: totals.fresh + totals.cached + totals.output };
+}
+
+export function historicalUsage(taskId) {
+  if (!/^[a-f0-9]{8}$/.test(taskId)) return null;
+  const file = path.join(LOG_DIR, taskId + '.jsonl');
+  if (!fs.existsSync(file)) return null;
+  const stats = jobStats();
+  for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
+    if (!/thread.started|turn.completed|mcp_tool_call/.test(line)) continue;
+    try { countEvent(stats, JSON.parse(line)); } catch { /* interrupted log line */ }
+  }
+  return Object.keys(stats.threads).length ? usagePatch(stats) : null;
+}
+
+export function runCodex({ previousStats, prompt, system, cwd, effort, resumeId, logName, onSession, onStep, onDone, onImage, studio = false, allowStudioScripts = false, allowStudioEdits = false, research }) {
   const args = ['exec', '--json', '--skip-git-repo-check', '--ignore-user-config', '--sandbox', 'workspace-write'];
   // Keep unrelated personal servers out of unattended jobs while matching the game rules.
   args.push('-c', 'project_doc_fallback_filenames=["CLAUDE.md"]', '-c', 'project_doc_max_bytes=65536');
@@ -34,7 +76,8 @@ export function runCodex({ prompt, system, cwd, effort, resumeId, logName, onSes
     cwd, env: { ...process.env, PATH: `${TOOLS_BIN}:${process.env.PATH}` },
   });
   const denied = new Set();
-  let text = '', error = '', stderr = '', complete = false, tokens = 0;
+  const stats = jobStats(previousStats);
+  let text = '', error = '', stderr = '', complete = false;
   const log = fs.createWriteStream(path.join(LOG_DIR, logName + '.jsonl'), { flags: 'a' });
   child.stdin.on('error', () => {}); // early CLI exit is handled on close
   child.stdin.end(system + '\n\n' + prompt);
@@ -44,12 +87,12 @@ export function runCodex({ prompt, system, cwd, effort, resumeId, logName, onSes
     log.write(line + '\n');
     let ev;
     try { ev = JSON.parse(line); } catch { return; }
+    countEvent(stats, ev);
     const item = ev.item;
     if (ev.type === 'thread.started') onSession(ev.thread_id);
     if (ev.type === 'turn.failed' || ev.type === 'error') error = ev.error?.message || ev.message || 'Codex failed';
     if (ev.type === 'turn.completed') {
       complete = true;
-      tokens += (ev.usage?.input_tokens || 0) + (ev.usage?.output_tokens || 0);
     }
     if (ev.type === 'item.started' && item?.type === 'command_execution') onStep('Running a command');
     if (ev.type === 'item.started' && item?.type === 'mcp_tool_call') onStep(item.tool.replaceAll('_', ' '));
@@ -76,7 +119,7 @@ export function runCodex({ prompt, system, cwd, effort, resumeId, logName, onSes
     const limited = error && /usage limit|rate.limit|hit your limit|quota exceeded|too many requests|insufficient.quota/i.test(error);
     // The CLI may give only a human-readable reset time. Retry on a timer.
     const limitUntil = limited ? new Date(Date.now() + 30 * 60_000).toISOString() : null;
-    onDone({ text, error, denied: [...denied], cost: 0, tokens, limitUntil, stopped: !!child.__stopped });
+    onDone({ text, error, denied: [...denied], cost: 0, usage: usagePatch(stats), limitUntil, stopped: !!child.__stopped });
   });
   return child;
 }
