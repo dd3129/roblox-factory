@@ -16,16 +16,40 @@ const ago = iso => {
   return `${Math.round(s / 86400)}d ago`;
 };
 const num = n => n == null ? '—' : n >= 1e9 ? `${(n / 1e9).toFixed(1)}B` : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e4 ? `${Math.round(n / 1e3)}K` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}K` : String(n);
-const providerLabels = { claude: 'Claude only', codex: 'Codex only', auto: 'Claude with Codex backup' };
+const providerLabels = { claude: 'Claude only', codex: 'Codex only', auto: 'Claude with Codex backup', 'codex-first': 'Codex with Claude backup' };
 function providerBadge(t) {
   return t.provider || t.sessionId ? `<span class="tag">${t.provider === 'codex' ? 'Codex' : 'Claude'}</span>` : '';
+}
+function usageLabel(w) {
+  if (w.minutes === 10080) return 'Weekly';
+  if (!w.minutes) return 'Window';
+  return w.minutes % 60 === 0 ? (w.minutes / 60) + 'h' : w.minutes + 'm';
+}
+function usageTime(ms) {
+  return new Date(ms).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+}
+function codexMeter(compact = false) {
+  const u = S.codexUsage;
+  if (!u) return '<span class="muted small-t">Codex usage unavailable</span>';
+  const stale = u.stale || Date.now() - u.checkedAt > 300000;
+  const windows = u.windows.filter(w => !w.reset || w.reset > Date.now());
+  if (!windows.length) return '<span class="muted small-t">Waiting for fresh Codex usage</span>';
+  if (compact) return `<div class="small-t" style="margin-top:6px">Codex used${stale ? ' (last known)' : ''}<br>${windows.map(w => usageLabel(w) + ' ' + w.used + '%').join(' · ')}</div>`;
+  return `<div class="grid2">${windows.map(w => `<div>
+    <div class="row"><b>${usageLabel(w)}</b><span class="spacer"></span>${w.used}% used · ${100 - w.used}% left</div>
+    <div class="progress" style="margin:8px 0"><b style="width:${w.used}%;${w.used >= 90 ? 'background:var(--warn)' : ''}"></b></div>
+    <div class="muted small-t">${w.reset ? 'Resets ' + usageTime(w.reset) : 'Reset time unavailable'}</div>
+    </div>`).join('')}</div>
+    <div class="muted small-t" style="margin-top:12px">${stale ? 'Last known usage' : 'Updated'} ${usageTime(u.checkedAt)} · Checks every 2 minutes</div>`;
 }
 function providerStatus() {
   const mode = S.settings.provider || 'claude';
   const limits = [['Claude', S.limitUntil], ['Codex', S.codexLimitUntil]]
-    .filter(([name, until]) => (mode === 'auto' || mode === name.toLowerCase()) && Date.parse(until) > Date.now());
-  return `<div class="small-t">${providerLabels[mode]}</div>` + limits.map(([name, until]) =>
-    `<div style="color:var(--warn)">${name} limit · retry ${new Date(until).toLocaleString([], {weekday:'short', hour:'numeric', minute:'2-digit'})}</div>`).join('');
+    .filter(([name, until]) => (['auto','codex-first'].includes(mode) || mode === name.toLowerCase()) && Date.parse(until) > Date.now());
+  const next = S.nextProvider === 'codex' ? 'Codex' : 'Claude';
+  return `<div class="small-t">${providerLabels[mode]}</div>` +
+    (S.nextProvider ? `<div>Next job · ${next}</div>` : '<div style="color:var(--warn)">Waiting for reset</div>') +
+    limits.map(([name, until]) => `<div style="color:var(--warn)">${name} retry · ${usageTime(until)}</div>`).join('') + codexMeter(true);
 }
 function toast(text, kind = '') {
   const el = document.createElement('div');
@@ -171,6 +195,7 @@ let lastRoute = '';
 function render(soft = false) {
   if (!S) return;
   renderChrome();
+  if ($('#codexMeter')) $('#codexMeter').innerHTML = codexMeter();
   const { page, arg } = route();
   const same = lastRoute === location.hash;
   lastRoute = location.hash;
@@ -705,9 +730,13 @@ async function settings() {
   const spent = S.tasks.reduce((a, t) => a + (t.cost || 0), 0);
   $('#page').innerHTML = `<div class="wrap" style="max-width:1000px"><h1>Settings</h1><p class="sub">Studio folder: <code>${esc(S.studio)}</code></p>
     <h2>Roblox Studio windows</h2><div class="card" id="studioList"><div class="row"><span class="spin"></span><span class="muted">Looking (up to 15 seconds)…</span></div></div>
+    <h2>Codex account usage</h2><div class="card">
+      <div id="codexMeter">${codexMeter()}</div>
+      <button class="small" id="refreshUsage" style="margin-top:12px">Refresh usage</button>
+    </div>
     <h2>How your agents work</h2><div class="card">
       <label for="sProvider">Agent provider</label><select id="sProvider">${Object.entries(providerLabels).map(([key, label]) => `<option value="${key}" ${key === st.provider ? 'selected' : ''}>${label}</option>`).join('')}</select>
-      <p class="muted small-t">Backup uses your signed-in Codex account when Claude hits a limit. New jobs return to Claude after reset. Running jobs finish with their current provider.</p>
+      <p class="muted small-t">With backup enabled, jobs switch when the first provider hits a usage limit. New jobs return to your first choice after reset. If both are out, the queue waits.</p>
       <div class="grid3"><div><label>Agents at once</label><input id="sMax" type="number" min="1" max="6" value="${st.maxAgents}"></div>
       <div><label>Claude model (blank uses default)</label><input id="sModel" value="${esc(st.model)}"></div>
       <div><label>Keep improving: quiet minutes before next batch</label><input id="sQuiet" type="number" min="5" value="${st.autoQuietMinutes}"></div></div>
@@ -717,6 +746,15 @@ async function settings() {
       <textarea id="rText" rows="8" style="margin-top:10px" placeholder="- One rule per line"></textarea><div class="row" style="margin-top:10px"><button id="rSave">Save rules</button></div></div>
     <h2>Your agents</h2><div class="cards">${S.agents.map(a => `<div class="card click" data-go="#/team/${a.id}"><div class="row">${av(a.id, true)}<b>${esc(a.name)}</b></div><p class="muted small-t">${esc(a.does)}</p></div>`).join('')}</div></div>`;
   bindCommon();
+  $('#refreshUsage').onclick = async e => {
+    const button = e.currentTarget;
+    button.disabled = true;
+    try {
+      const result = await api('/api/usage/refresh', {});
+      if (!result.ok) toast('Could not refresh Codex usage', 'bad');
+      await load();
+    } finally { button.disabled = false; }
+  };
   $('#sSave').onclick = async () => { await api('/api/settings', { provider: $('#sProvider').value, maxAgents: Number($('#sMax').value), model: $('#sModel').value.trim(), autoQuietMinutes: Number($('#sQuiet').value) }); toast('Saved', 'ok'); };
   const showRules = () => { $('#rText').value = rules[$('#rAgent').value] || ''; };
   $('#rAgent').onchange = showRules; showRules();

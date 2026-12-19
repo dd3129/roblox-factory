@@ -1,5 +1,6 @@
 // Roblox Game Factory: local dashboard server. Run: node app/server.mjs
 import http from 'node:http';
+import { readCodexWindows, applyCodexWindows } from './lib/usage.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -10,7 +11,7 @@ import { listStudios } from './lib/studio.mjs';
 import { TARGETS, refresh, readSnapshots, attention, universeFromPlace, startLiveLoop } from './lib/liveops.mjs';
 import { createGame, gameDir, refreshClaudeMd, STAGES, TOOLS_BIN, listPlans, lobbyName, milestones, hasDesign } from './lib/games.mjs';
 import {
-  AGENTS, queueTask, stopTask, sendBack, answerQuestion, chatWith, tick, recover, autopilot,
+  AGENTS, providerOrders, nextProvider, queueTask, stopTask, sendBack, answerQuestion, chatWith, tick, recover, autopilot,
   readRules, writeRules, addRule, isLeadBusy, STUDIO_MCP_BIN,
 } from './lib/runner.mjs';
 
@@ -39,7 +40,7 @@ function setup() {
   const checks = [];
   const mode = getState().settings.provider;
   for (const [key, name] of [['claude', 'Claude Code'], ['codex', 'Codex']]) {
-    if (mode !== 'auto' && mode !== key) continue;
+    if (!providerOrders[mode].includes(key)) continue;
     let ok = true;
     try { execFileSync('which', [process.env[key.toUpperCase() + '_BIN'] || key]); } catch { ok = false; }
     checks.push({ name: name + ' installed', ok, fix: 'Install ' + name + ' and sign in.' });
@@ -85,10 +86,22 @@ Hand out only step ${step.id} in "tasks", as small jobs in the order they must r
   return { ok: true };
 }
 
+let readingUsage;
+function refreshUsage() {
+  if (!readingUsage) {
+    readingUsage = readCodexWindows().then(windows => {
+      update(s => applyCodexWindows(s, windows));
+      return { ok: windows.length > 0 };
+    }).finally(() => { readingUsage = null; });
+  }
+  return readingUsage;
+}
+
 const routes = {
+  'POST /api/usage/refresh': () => refreshUsage(),
   'GET /api/state': () => {
     const s = getState();
-    return { ...s, agents: AGENTS, stages: STAGES, leadBusy: isLeadBusy(), studio: STUDIO, targets: TARGETS };
+    return { ...s, nextProvider: nextProvider(s), agents: AGENTS, stages: STAGES, leadBusy: isLeadBusy(), studio: STUDIO, targets: TARGETS };
   },
   'GET /api/feed': (q) => readFeed(Number(q.get('limit') || 80), q.get('game') || null),
   'GET /api/chat': (q) => readChat(q.get('agent') || 'lead'),
@@ -250,7 +263,7 @@ const routes = {
 
   'POST /api/todos/done': (_, b) => update(s => { const t = s.todos.find(x => x.id === b.id); if (t) t.done = true; return { ok: true }; }),
   'POST /api/settings': (_, b) => {
-    if ('provider' in b && !['claude', 'codex', 'auto'].includes(b.provider)) return { error: 'Unknown provider' };
+    if ('provider' in b && !Object.hasOwn(providerOrders, b.provider)) return { error: 'Unknown provider' };
     const r = update(s => { Object.assign(s.settings, b); return s.settings; });
     tick();
     return r;
@@ -292,11 +305,15 @@ const server = http.createServer(async (req, res) => {
 });
 
 recover();
-setInterval(tick, 3000);
+
 setInterval(autopilot, 120_000);
 startLiveLoop();
 server.listen(PORT, '127.0.0.1', () => {
   console.log(`Roblox Game Factory running: http://localhost:${PORT}`);
   console.log(`Studio folder: ${STUDIO}`);
-  tick();
+  setInterval(refreshUsage, 120_000);
+  refreshUsage().then(() => {
+    tick();
+    setInterval(tick, 3000);
+  });
 });

@@ -29,11 +29,14 @@ import { runCodex } from './codex.mjs';
 const engines = { claude: runClaude, codex: runCodex };
 const names = { claude: 'Claude', codex: 'Codex' };
 
+export const providerOrders = {
+  claude: ['claude'], codex: ['codex'],
+  auto: ['claude', 'codex'], 'codex-first': ['codex', 'claude'],
+};
+
 export function nextProvider(s, time = Date.now()) {
-  const mode = s.settings.provider;
-  if (mode !== 'codex' && !(Date.parse(s.limitUntil) > time)) return 'claude';
-  if (['auto', 'codex'].includes(mode) && !(Date.parse(s.codexLimitUntil) > time)) return 'codex';
-  return null;
+  const order = providerOrders[s.settings.provider] || providerOrders.claude;
+  return order.find(p => !(Date.parse(p === 'claude' ? s.limitUntil : s.codexLimitUntil) > time)) || null;
 }
 
 function recordLimit(provider, until) {

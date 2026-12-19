@@ -137,3 +137,37 @@ test('only game-specific test jobs receive Studio script approval', async () => 
     assert.ok(args.includes('workspace-write'));
   }
 });
+
+test('Codex first falls back to Claude on a real job error and returns after reset', async () => {
+  cli('codex', [{type:'turn.failed', error:{message:"You've hit your usage limit"}}]);
+  cli('claude', [{type:'result', result:report, session_id:'backup-id'}]);
+  update(s => {
+    s.settings.provider = 'codex-first';
+    s.codexLimitUntil = s.limitUntil = null;
+  });
+  const task = queueTask({agent:'builder',title:'Reverse fallback'});
+  await until(() => task.status === 'back');
+  assert.equal(task.provider, 'claude');
+  assert.equal(task.sessionId, 'backup-id');
+  assert.equal(task.retried, undefined);
+  assert.equal(nextProvider(getState()), 'claude');
+  assert.equal(nextProvider(getState(), Date.parse(getState().codexLimitUntil)), 'codex');
+  cli('codex', ok);
+  update(s => {s.codexLimitUntil = null;});
+  const next = queueTask({agent:'builder', title:'Return to Codex'});
+  await until(() => next.status === 'back');
+  assert.equal(next.provider, 'codex');
+});
+
+test('Codex-first chat falls back without duplicating the message', async () => {
+  cli('codex', [{type:'turn.failed', error:{message:'usage limit reached'}}]);
+  cli('claude', [{type:'result', result:report, session_id:'backup-chat'}]);
+  update(s => {
+    s.settings.provider = 'codex-first';
+    s.codexLimitUntil = s.limitUntil = null;
+  });
+  chatWith('designer', 'check');
+  await until(() => readChat('designer').length === 2);
+  assert.deepEqual(readChat('designer').map(m => m.text), ['check','verified']);
+  assert.equal(getState().chatSessions['designer:studio'], 'backup-chat');
+});

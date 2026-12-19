@@ -32,7 +32,7 @@ kbd { font: 11px ui-monospace, Menlo, monospace; color: var(--dim); border: 1px 
 svg.i { width: 17px; height: 17px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 
 /* ---------- side ---------- */
-#side { width: 236px; background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; padding: 14px 10px; flex: none; }
+#side { overflow-y: auto; width: 236px; background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; padding: 14px 10px; flex: none; }
 .brand { display: flex; gap: 10px; align-items: center; padding: 2px 8px 14px; }
 .brand small { display: block; color: var(--dim); font-size: 11px; }
 .logo { width: 34px; height: 34px; border-radius: 10px; background: linear-gradient(135deg, var(--accent), #22d3ee); display: grid; place-items: center; font-weight: 800; font-size: 13px; box-shadow: 0 4px 16px rgba(124,108,255,.35); }
@@ -235,4 +235,4 @@ details.guide p, details.guide li { color: #c3c9d8; }
 @keyframes up { from { transform: translateY(8px); opacity: 0; } }
 
 @media (max-width: 1100px) { .grid2 { grid-template-columns: 1fr; } .grid3 { grid-template-columns: 1fr; } }
-@media (max-width: 860px) { #side { width: 64px; } .brand-text, #nav a .lbl, #navFoot a .lbl, .search span, .navgroup, #nav .badge { display: none; } .team { grid-template-columns: 1fr; } .team-list { display: none; } }
+@media (max-width: 860px) { #side { width: 64px; } #working { display: none; } .brand-text, #nav a .lbl, #navFoot a .lbl, .search span, .navgroup, #nav .badge { display: none; } .team { grid-template-columns: 1fr; } .team-list { display: none; } }

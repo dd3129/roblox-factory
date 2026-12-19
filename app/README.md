@@ -8,7 +8,7 @@ Local dashboard that runs a small team of Claude Code or Codex agents to build R
 
 ## How it works
 - Each game lives in `studio/games/<name>/`, its own folder and git repo (`studio/` is not in this repo).
-- Under **Settings → Agent provider**, choose **Claude only** (default), **Codex only**, or **Claude with Codex backup**, then **Save**. Sign in to the selected command-line tools first.
+- Under **Settings → Agent provider**, choose **Claude only** (default), **Codex only**, **Claude with Codex backup**, or **Codex with Claude backup**, then **Save**. Sign in to the selected command-line tools first.
 - Jobs run in the game folder using `claude -p` or `codex exec`. Codex uses its default model and workspace-write sandbox. Both receive the same role, game brief, recent notes and assignment.
 - Both providers get the project skill paths directly from `.claude/skills/` and the shared factory memory index path when present. This also works inside a separate game repository.
 - Codex reads game rules from `CLAUDE.md` and uses the same effort level as Claude for each role. Background Codex jobs skip personal config and use explicit factory settings. Plugin hooks and built-in tools can differ.
@@ -16,8 +16,9 @@ Local dashboard that runs a small team of Claude Code or Codex agents to build R
 - "Start building" on the game page sends the Lead one build step at a time. Steps are headings like `### M0 — Tech spike` in `design.md`.
 - Each game runs one Builder or Tester job at a time (one game = one Studio window). One Lead, Scout, Designer or Liveops job can run beside it, without Studio. "Agents at once" in Settings caps the total.
 - A failed job is tried once more after 5 minutes. If it fails again, or has a question, that game's build waits for the dev.
-- Backup switches queued work and chat on usage limits. New jobs prefer Claude after reset. If both are limited, queued jobs wait. Resend chat messages after a wait.
-- Claude uses its reported reset time when available. Codex and unknown reset times retry after 30 minutes. Other errors use the usual retry.
+- Backup switches queued work and chat on usage limits. New jobs return to your first choice after reset. If both are limited, queued jobs wait. Resend chat messages after a wait.
+- The sidebar shows Codex account usage and the next provider. **Settings → Codex account usage** shows remaining percentages and local reset times. It checks every two minutes or when you click **Refresh usage**.
+- A full Codex window keeps new jobs off Codex until reset. Both providers retry after 30 minutes when a usage error has no known reset. Other errors use the usual retry.
 - A provider change starts a fresh session. Workers check saved files and Studio before continuing. The dashboard tracks Claude job costs and Codex job tokens separately.
 - Jobs already in line are not added twice. Fixes from the Builder or Tester go to the front of the line.
 - Agents finish with a `factory` JSON block; the app turns it into review items, to-dos, questions, follow-up tasks and stage changes.
