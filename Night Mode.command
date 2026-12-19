@@ -7,9 +7,7 @@ export NVM_DIR="$HOME/.nvm"; [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh"
 
 echo "== Night Mode =="
 if ! pmset -g batt | grep -q "AC Power"; then
-  echo "!! Charger not plugged in. Plug it in, then double-click again."
-  read -r -p "Press Enter to close." _
-  exit 1
+  echo "Note: running on battery. The factory stops if the battery runs out."
 fi
 
 echo "Type your Mac password (letters won't show) and press Enter:"
