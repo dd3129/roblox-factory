@@ -35,7 +35,7 @@ export const providerOrders = {
 };
 
 export function nextProvider(s, time = Date.now()) {
-  const order = providerOrders[s.settings.provider] || providerOrders.claude;
+  const order = providerOrders[s.settings.provider] || providerOrders.auto;
   return order.find(p => !(Date.parse(p === 'claude' ? s.limitUntil : s.codexLimitUntil) > time)) || null;
 }
 

@@ -8,7 +8,7 @@ Local dashboard that runs a small team of Claude Code or Codex agents to build R
 
 ## How it works
 - Each game lives in `studio/games/<name>/`, its own folder and git repo (`studio/` is not in this repo).
-- Under **Settings → Agent provider**, choose **Claude only** (default), **Codex only**, **Claude with Codex backup**, or **Codex with Claude backup**, then **Save**. Sign in to the selected command-line tools first.
+- Under **Settings → Agent provider**, choose **Claude with Codex backup** (default), **Codex with Claude backup**, **Claude only**, or **Codex only**, then **Save**. Sign in to the selected command-line tools first.
 - Jobs run in the game folder using `claude -p` or `codex exec`. Codex uses its default model and workspace-write sandbox. Both receive the same role, game brief, recent notes and assignment.
 - Both providers get the project skill paths directly from `.claude/skills/` and the shared factory memory index path when present. This also works inside a separate game repository.
 - Codex reads game rules from `CLAUDE.md` and uses the same effort level as Claude for each role. Background Codex jobs skip personal config and use explicit factory settings. Plugin hooks and built-in tools can differ.

@@ -20,7 +20,7 @@ const EMPTY = {
   todos: [],
   questions: [],
   pitches: [],
-  settings: { provider: 'claude', maxAgents: 2, paused: false, model: '', autoQuietMinutes: 15 },
+  settings: { provider: 'auto', maxAgents: 2, paused: false, model: '', autoQuietMinutes: 15 },
 };
 
 let state = load();

@@ -47,7 +47,10 @@ const limited = [
 
 test('single-provider settings respect their own limit and old state uses Claude', () => {
   const future = new Date(Date.now() + 60000).toISOString();
+  assert.equal(getState().settings.provider, 'auto');
   assert.equal(nextProvider({ settings: {} }), 'claude');
+  assert.equal(nextProvider({ settings: {}, limitUntil: future }), 'codex');
+  assert.equal(nextProvider({ settings: {}, limitUntil: future }, Date.parse(future)), 'claude');
   assert.equal(nextProvider({ settings: {provider:'claude'}, limitUntil:future }), null);
   assert.equal(nextProvider({ settings: {provider:'codex'}, limitUntil:future }), 'codex');
   assert.equal(nextProvider({ settings: {provider:'codex'}, codexLimitUntil:future }), null);

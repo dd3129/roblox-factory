@@ -16,7 +16,7 @@ const ago = iso => {
   return `${Math.round(s / 86400)}d ago`;
 };
 const num = n => n == null ? '—' : n >= 1e9 ? `${(n / 1e9).toFixed(1)}B` : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e4 ? `${Math.round(n / 1e3)}K` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}K` : String(n);
-const providerLabels = { claude: 'Claude only', codex: 'Codex only', auto: 'Claude with Codex backup', 'codex-first': 'Codex with Claude backup' };
+const providerLabels = { auto: 'Claude with Codex backup', 'codex-first': 'Codex with Claude backup', claude: 'Claude only', codex: 'Codex only' };
 function providerBadge(t) {
   return t.provider || t.sessionId ? `<span class="tag">${t.provider === 'codex' ? 'Codex' : 'Claude'}</span>` : '';
 }
@@ -43,7 +43,7 @@ function codexMeter(compact = false) {
     <div class="muted small-t" style="margin-top:12px">${stale ? 'Last known usage' : 'Updated'} ${usageTime(u.checkedAt)} · Checks every 2 minutes</div>`;
 }
 function providerStatus() {
-  const mode = S.settings.provider || 'claude';
+  const mode = S.settings.provider || 'auto';
   const limits = [['Claude', S.limitUntil], ['Codex', S.codexLimitUntil]]
     .filter(([name, until]) => (['auto','codex-first'].includes(mode) || mode === name.toLowerCase()) && Date.parse(until) > Date.now());
   const next = S.nextProvider === 'codex' ? 'Codex' : 'Claude';
@@ -253,7 +253,7 @@ function home() {
       </div>
       <div>
         <h2>Live now</h2>
-        <div class="card">${liveNow()}<div class="muted small-t" style="margin-top:6px">${providerLabels[S.settings.provider || 'claude']}</div></div>
+        <div class="card">${liveNow()}<div class="muted small-t" style="margin-top:6px">${providerLabels[S.settings.provider || 'auto']}</div></div>
         <div id="setupBox"></div>
       </div>
     </div></div>`;
