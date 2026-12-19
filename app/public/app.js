@@ -129,7 +129,7 @@ function renderChrome() {
   $('#navFoot').innerHTML = link('help', 'Help') + link('settings', 'Settings');
   const working = S.tasks.filter(t => t.status === 'working');
   const here = working.filter(inScope).length;
-  $('#working').innerHTML = `<div class="row nowrap"><span class="dot ${working.length ? 'live' : ''}"></span><b>${working.length} agent${working.length === 1 ? '' : 's'} working</b></div>
+  $('#working').innerHTML = `<div class="row nowrap"><span class="dot ${working.length ? 'live' : ''}"></span><b>${working.length} agent${working.length === 1 ? '' : 's'} working</b></div>${S.limitUntil && Date.parse(S.limitUntil) > Date.now() ? `<div style="color:var(--warn)">Claude limit reached. Starts again ${new Date(S.limitUntil).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</div>` : ''}
     <div class="muted small-t">${gameFilter && working.length ? `${here} here · ${working.length - here} in other games · ` : ''}max ${S.settings.maxAgents} at once${S.settings.paused ? ' · <b style="color:var(--warn)">paused</b>' : ''}</div>`;
   $('#switcher').innerHTML = `<option value="">All games</option>` + S.games.map(g => `<option value="${g.id}" ${g.id === gameFilter ? 'selected' : ''}>${esc(g.name)}</option>`).join('') + `<option value="__new">+ New game…</option>`;
   const names = { home: 'Home', team: 'Lead & team', tasks: 'Tasks', review: 'Review', games: 'Games', game: 'Game', pitches: 'Pitches', live: 'Live numbers', help: 'Help', settings: 'Settings' };

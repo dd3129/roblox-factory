@@ -241,6 +241,7 @@ export function tick() {
   try {
     const s = getState();
     if (s.settings.paused) return;
+    if (s.limitUntil && Date.parse(s.limitUntil) > Date.now()) return; // Claude usage limit: wait for the refresh
     const working = s.tasks.filter(t => t.status === 'working');
     let free = Math.max(1, Number(s.settings.maxAgents) || 1) - working.length;
     const busyLines = new Set(working.filter(t => t.gameId).map(lineOf));
@@ -287,12 +288,20 @@ function startTask(task) {
       setTask(task.id, { lastStep: text });
       if (isTalk) feed({ agent: task.agent, gameId: task.gameId, taskId: task.id, text });
     },
-    onDone: ({ text, cost, error, stopped }) => {
+    onDone: ({ text, cost, error, stopped, limitUntil }) => {
       running.delete(task.id);
       const { clean, data } = parseFactory(text);
       const prevCost = getState().tasks.find(x => x.id === task.id)?.cost || 0;
       if (stopped) {
         setTask(task.id, { status: 'back', summary: 'You stopped it. Send back to carry on.', endedAt: now(), cost: prevCost + cost });
+      } else if (error && limitUntil) {
+        const saved = getState().tasks.find(x => x.id === task.id)?.sessionId;
+        update(st => { st.limitUntil = limitUntil; });
+        setTask(task.id, {
+          status: 'queued', cost: prevCost + cost,
+          resumeWith: saved ? 'You were cut off by the Claude usage limit, which has now refreshed. Check what is already done and the state of Studio, then carry on from there.' : null,
+        });
+        feed({ agent: task.agent, gameId: task.gameId, taskId: task.id, text: `Claude usage limit reached. Carries on by itself after ${new Date(limitUntil).toLocaleString()}: ${task.title}` });
       } else if (error && !task.retried) {
         const saved = getState().tasks.find(x => x.id === task.id)?.sessionId;
         setTask(task.id, {
@@ -386,7 +395,7 @@ function runClaude({ prompt, system, cwd, effort, resumeId, logName, onSession, 
 
   const log = fs.createWriteStream(path.join(LOG_DIR, `${logName}.jsonl`));
   const child = spawn(process.env.CLAUDE_BIN || 'claude', args, { cwd, env: { ...process.env, PATH: `${TOOLS_BIN}:${process.env.PATH}` }, stdio: ['ignore', 'pipe', 'pipe'] });
-  let buf = '', resultText = '', lastText = '', cost = 0, error = null, stderr = '';
+  let buf = '', resultText = '', lastText = '', cost = 0, error = null, stderr = '', limit = null;
 
   child.stdout.on('data', chunk => {
     log.write(chunk);
@@ -414,6 +423,7 @@ function runClaude({ prompt, system, cwd, effort, resumeId, logName, onSession, 
           for (const c of b.content) if (c.type === 'image' && c.source?.data) onImage(c.source);
         }
       }
+      if (ev.type === 'rate_limit_event') limit = ev.rate_limit_info;
       if (ev.type === 'result') {
         // with helper agents a run can end in several parts: keep the one that holds the report
         const part = ev.result || lastText;
@@ -429,7 +439,11 @@ function runClaude({ prompt, system, cwd, effort, resumeId, logName, onSession, 
   child.on('close', code => {
     log.end();
     if (!resultText && !error && code !== 0) error = stderr.slice(-400) || `exited with code ${code}`;
-    onDone({ text: resultText || lastText, cost, error, stopped: !!child.__stopped });
+    // used up: wait until the refresh plus a minute (30 minutes if Claude did not say when)
+    const usedUp = error && (limit?.status === 'rejected' || /(usage|session|weekly|5-hour) limit|hit your limit/i.test(error));
+    const resets = (limit?.resetsAt || 0) * 1000;
+    const limitUntil = usedUp ? new Date(resets > Date.now() ? resets + 60_000 : Date.now() + 30 * 60_000).toISOString() : null;
+    onDone({ text: resultText || lastText, cost, error, limitUntil, stopped: !!child.__stopped });
   });
   return child;
 }
