@@ -86,11 +86,12 @@ function taskPrompt(task) {
   const where = g
     ? `Game: ${g.name} (id ${g.id}), stage ${g.stage}. Studio place to use: "${g.placeName}"${g.placeId ? ` (place id ${g.placeId})` : ''}.${lobbyName(g) ? ` Lobby place, only for lobby or teleport jobs: "${lobbyName(g)}".` : ''} Game folder: ${gameDir(g)}`
     : `Studio-wide job. Studio folder: ${STUDIO}`;
+  const past = SIDE_AGENTS.has(task.agent) ? `\nPast research (read only, check it before researching anything again): ${path.join(ROOT, 'reports')} and ${path.join(ROOT, 'research_notes')}` : '';
   const mcp = studioMcpAvailable() ? '' : '\nNote: Roblox Studio is not installed on this computer yet, so Studio tools are unavailable. Do file work only and add a todo if Studio is needed.';
   const others = s.tasks.filter(t => g && t.gameId === g.id && t.id !== task.id && ['queued', 'working', 'question', 'failed'].includes(t.status));
   const line = others.length ? `\n\nJobs already in line for this game (do not hand these out again):\n${others.map(t => `- ${t.agent}: ${t.title}`).join('\n')}` : '';
   const side = g && SIDE_AGENTS.has(task.agent) ? '\nThis job has no Studio access and may run while the Builder works: do not change files in src/.' : '';
-  return `${where}${mcp}${side}${line}\n\n# Task: ${task.title}\n${task.brief || ''}${task.lead ? `\n\nLead's note: ${task.lead}` : ''}\n\nEnd with the factory block.`;
+  return `${where}${past}${mcp}${side}${line}\n\n# Task: ${task.title}\n${task.brief || ''}${task.lead ? `\n\nLead's note: ${task.lead}` : ''}\n\nEnd with the factory block.`;
 }
 
 /** Pull the ```factory {...}``` block out of an agent reply. */
@@ -111,6 +112,8 @@ function friendlyTool(name, input = {}) {
     Bash: () => `Running a command`,
     WebSearch: () => `Searching the web: ${input.query || ''}`,
     WebFetch: () => `Reading a web page`,
+    Agent: () => `Starting a helper: ${input.description || ''}`,
+    Skill: () => `Using the skill ${input.skill || ''}`,
     start_stop_play: () => 'Starting or stopping a playtest',
     screen_capture: () => 'Taking a screenshot in Studio',
     get_console_output: () => 'Reading Studio output',
@@ -268,7 +271,7 @@ function startTask(task) {
   feed({ agent: task.agent, gameId: task.gameId, taskId: task.id, text: `Started: ${task.title}` });
   const child = runClaude({
     prompt, system: systemPrompt(task.agent), cwd, effort: agent.effort,
-    resumeId: resume ? task.sessionId : null, logName: task.id, studio: !(g && SIDE_AGENTS.has(task.agent)),
+    resumeId: resume ? task.sessionId : null, logName: task.id, studio: !(g && SIDE_AGENTS.has(task.agent)), research: SIDE_AGENTS.has(task.agent),
     onSession: sid => setTask(task.id, { sessionId: sid }),
     onImage: src => {
       if (!g) return;
@@ -341,7 +344,7 @@ export function chatWith(agentId, text, gameId = null) {
   update(st => { st.chatBusy = { ...chatBusy }; });
   runClaude({
     prompt, system: systemPrompt(a.id), cwd: g ? gameDir(g) : STUDIO, effort: a.effort,
-    resumeId: sid, logName: `chat-${a.id}-${Date.now()}`,
+    research: SIDE_AGENTS.has(a.id), resumeId: sid, logName: `chat-${a.id}-${Date.now()}`,
     onSession: newSid => update(st => { st.chatSessions = { ...(st.chatSessions || {}), [key]: newSid }; }),
     onStep: t => { chatBusy[a.id] = t; update(st => { st.chatBusy = { ...chatBusy }; }); },
     onDone: ({ text, error }) => {
@@ -359,7 +362,7 @@ export function chatWith(agentId, text, gameId = null) {
 export const chatWithLead = (text, gameId) => chatWith('lead', text, gameId);
 
 // ---------- spawning claude ----------
-function runClaude({ prompt, system, cwd, effort, resumeId, logName, onSession, onStep, onDone, onImage, studio = true }) {
+function runClaude({ prompt, system, cwd, effort, resumeId, logName, onSession, onStep, onDone, onImage, studio = true, research = false }) {
   writeMcpConfig();
   const s = getState();
   const args = [
@@ -374,6 +377,8 @@ function runClaude({ prompt, system, cwd, effort, resumeId, logName, onSession, 
     'Bash(selene:*)', 'Bash(stylua:*)', 'Bash(rokit install:*)',
     '--strict-mcp-config', '--mcp-config', studio ? MCP_CONFIG : '{"mcpServers":{}}',
     '--add-dir', STUDIO, '--add-dir', path.join(ROOT, 'app', 'agents'), '--add-dir', path.join(ROOT, '.claude'),
+    // planning agents: the repo's skills (app/skills links to .claude/skills) and past research
+    ...(research ? ['app/skills', 'reports', 'research_notes', 'ideas'].map(d => path.join(ROOT, d)).filter(d => fs.existsSync(d)).flatMap(d => ['--add-dir', d]) : []),
   ];
   if (effort) args.push('--effort', effort);
   if (s.settings.model) args.push('--model', s.settings.model);
@@ -410,7 +415,9 @@ function runClaude({ prompt, system, cwd, effort, resumeId, logName, onSession, 
         }
       }
       if (ev.type === 'result') {
-        resultText = ev.result || lastText;
+        // with helper agents a run can end in several parts: keep the one that holds the report
+        const part = ev.result || lastText;
+        if (part.includes('```factory') || !resultText.includes('```factory')) resultText = part;
         cost = ev.total_cost_usd || 0;
         if (ev.is_error) error = ev.result || ev.subtype || 'error';
         if (ev.session_id) onSession?.(ev.session_id);

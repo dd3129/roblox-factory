@@ -34,6 +34,8 @@ Every button you click turns into a job. Follow the arrows around.
   <img alt="Lead splits the work. Scout pitches games. Designer writes the plan. Builder writes the code. Tester plays it. Liveops reads the live numbers." src="docs/diagrams/3-agents-light.svg" width="100%">
 </picture>
 
+**The planning agents do real research first.** Scout and Designer use the Roblox research skills in `.claude/skills/`, with live data and sources. Builder and Tester just follow the plan.
+
 **Agents are told never to** publish, spend money, change prices or message players. Those are your jobs.
 
 ## What is in this project

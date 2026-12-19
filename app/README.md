@@ -19,6 +19,7 @@ Local dashboard that runs a small team of Claude Code agents to build Roblox gam
 
 ## Files
 - `server.mjs`: web server and API
+- `skills/`: links to `.claude/skills` so the planning agents can use the Roblox research skills
 - `template/`: pinned tools and the save library copied into every new game
 - `lib/runner.mjs`: job queue and the Claude Code runner
 - `lib/games.mjs`: game folders
