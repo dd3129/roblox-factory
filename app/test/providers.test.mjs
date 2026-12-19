@@ -1,0 +1,104 @@
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { setTimeout as wait } from 'node:timers/promises';
+
+const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-test-'));
+process.env.FACTORY_STUDIO = temp;
+const { getState, update, readChat } = await import('../lib/store.mjs');
+const { nextProvider, queueTask, tick, sendBack, chatWith } = await import('../lib/runner.mjs');
+after(async () => {
+  await wait(100);
+  fs.rmSync(temp, { recursive: true, force: true });
+});
+
+function cli(provider, events) {
+  const file = path.join(temp, provider);
+  process.env[provider.toUpperCase() + '_BIN'] = file;
+  fs.writeFileSync(file, `#!/bin/sh
+printf '%s\\n' "$@" > "${file}.args"
+cat >> "${file}.args"
+cat <<'EVENTS'
+${events.map(e => JSON.stringify(e)).join('\n')}
+EVENTS
+`, { mode: 0o755 });
+}
+async function until(check) {
+  for (let i = 0; i < 300; i++) {
+    if (check()) return;
+    await wait(10);
+  }
+  assert.fail('Timed out waiting for provider');
+}
+const report = '```factory\n{"summary":"verified"}\n```';
+const ok = [
+  { type: 'thread.started', thread_id: 'codex-id' },
+  { type: 'item.completed', item: { type: 'agent_message', text: report } },
+  { type: 'turn.completed', usage: { input_tokens: 10, output_tokens: 3 } },
+];
+const limited = [
+  { type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt: Date.now()/1000 + 600 } },
+  { type: 'result', is_error: true, result: 'limit reached', session_id: 'claude-id' },
+];
+
+test('single-provider settings respect their own limit and old state uses Claude', () => {
+  const future = new Date(Date.now() + 60000).toISOString();
+  assert.equal(nextProvider({ settings: {} }), 'claude');
+  assert.equal(nextProvider({ settings: {provider:'claude'}, limitUntil:future }), null);
+  assert.equal(nextProvider({ settings: {provider:'codex'}, limitUntil:future }), 'codex');
+  assert.equal(nextProvider({ settings: {provider:'codex'}, codexLimitUntil:future }), null);
+});
+
+test('handoff keeps the brief, isolates sessions and resumes Codex', async () => {
+  cli('claude', limited);
+  cli('codex', ok);
+  fs.mkdirSync(path.join(temp, 'games', 'demo'));
+  fs.writeFileSync(path.join(temp, 'games', 'demo', 'NOTES.md'), 'use green');
+  update(s => {
+    s.settings.provider = 'auto';
+    s.games.push({id:'demo',slug:'demo',name:'Demo'});
+  });
+  const task = queueTask({agent:'builder', gameId:'demo', title:'Camera', brief:'Check phone'});
+  await until(() => task.status === 'back');
+  assert.equal(task.sessionId, 'codex-id');
+  assert.equal(task.codexTokens, 13);
+  const args = () => fs.readFileSync(path.join(temp, 'codex.args'), 'utf8');
+  assert.match(args(), /Check phone/);
+  assert.match(args(), /use green/);
+  assert.doesNotMatch(args(), /claude-id/);
+  sendBack(task.id, 'Try again');
+  await until(() => task.status === 'back');
+  assert.match(args(), /resume\ncodex-id/);
+  assert.match(args(), /Try again/);
+  assert.equal(task.codexTokens, 26);
+});
+
+test('both limits wait, next job returns to Claude without stale session', async () => {
+  cli('codex', [{type:'turn.failed',error:{message:"You've hit your usage limit"}}]);
+  const task = queueTask({agent:'tester',title:'Check'});
+  await until(() => task.status === 'queued' && getState().codexLimitUntil);
+  assert.equal(nextProvider(getState()), null);
+  assert.equal(task.retried, undefined);
+  cli('claude', [{type:'result',result:report,session_id:'new-id'}]);
+  update(s => {s.limitUntil = new Date(0).toISOString();});
+  tick();
+  await until(() => task.status === 'back');
+  assert.equal(task.provider,'claude');
+  assert.equal(task.sessionId,'new-id');
+});
+
+test('chat switches once and ordinary errors do not switch', async () => {
+  cli('claude', limited);
+  cli('codex', ok);
+  update(s => {s.codexLimitUntil = null;});
+  chatWith('lead','hello');
+  await until(() => readChat('lead').length === 2);
+  assert.deepEqual(readChat('lead').map(m => m.text), ['hello','verified']);
+  cli('codex', [{type:'turn.failed',error:{message:'invalid command'}}]);
+  const task = queueTask({agent:'tester',title:'retry'});
+  await until(() => task.retried);
+  assert.ok(task.notBefore);
+  assert.equal(nextProvider(getState()), 'codex');
+});

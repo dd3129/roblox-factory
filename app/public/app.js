@@ -16,6 +16,17 @@ const ago = iso => {
   return `${Math.round(s / 86400)}d ago`;
 };
 const num = n => n == null ? '—' : n >= 1e9 ? `${(n / 1e9).toFixed(1)}B` : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e4 ? `${Math.round(n / 1e3)}K` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}K` : String(n);
+const providerLabels = { claude: 'Claude only', codex: 'Codex only', auto: 'Claude with Codex backup' };
+function providerBadge(t) {
+  return t.provider || t.sessionId ? `<span class="tag">${t.provider === 'codex' ? 'Codex' : 'Claude'}</span>` : '';
+}
+function providerStatus() {
+  const mode = S.settings.provider || 'claude';
+  const limits = [['Claude', S.limitUntil], ['Codex', S.codexLimitUntil]]
+    .filter(([name, until]) => (mode === 'auto' || mode === name.toLowerCase()) && Date.parse(until) > Date.now());
+  return `<div class="small-t">${providerLabels[mode]}</div>` + limits.map(([name, until]) =>
+    `<div style="color:var(--warn)">${name} limit · retry ${new Date(until).toLocaleString([], {weekday:'short', hour:'numeric', minute:'2-digit'})}</div>`).join('');
+}
 function toast(text, kind = '') {
   const el = document.createElement('div');
   el.className = `toast ${kind}`;
@@ -129,7 +140,7 @@ function renderChrome() {
   $('#navFoot').innerHTML = link('help', 'Help') + link('settings', 'Settings');
   const working = S.tasks.filter(t => t.status === 'working');
   const here = working.filter(inScope).length;
-  $('#working').innerHTML = `<div class="row nowrap"><span class="dot ${working.length ? 'live' : ''}"></span><b>${working.length} agent${working.length === 1 ? '' : 's'} working</b></div>${S.limitUntil && Date.parse(S.limitUntil) > Date.now() ? `<div style="color:var(--warn)">Claude limit reached. Starts again ${new Date(S.limitUntil).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</div>` : ''}
+  $('#working').innerHTML = `<div class="row nowrap"><span class="dot ${working.length ? 'live' : ''}"></span><b>${working.length} agent${working.length === 1 ? '' : 's'} working</b></div>${providerStatus()}
     <div class="muted small-t">${gameFilter && working.length ? `${here} here · ${working.length - here} in other games · ` : ''}max ${S.settings.maxAgents} at once${S.settings.paused ? ' · <b style="color:var(--warn)">paused</b>' : ''}</div>`;
   $('#switcher').innerHTML = `<option value="">All games</option>` + S.games.map(g => `<option value="${g.id}" ${g.id === gameFilter ? 'selected' : ''}>${esc(g.name)}</option>`).join('') + `<option value="__new">+ New game…</option>`;
   const names = { home: 'Home', team: 'Lead & team', tasks: 'Tasks', review: 'Review', games: 'Games', game: 'Game', pitches: 'Pitches', live: 'Live numbers', help: 'Help', settings: 'Settings' };
@@ -185,7 +196,7 @@ function home() {
   const hour = new Date().getHours();
   const hello = hour < 5 ? 'Up late' : hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
   const needs = [
-    ...nd.t.map(t => `<div class="card need"><div class="row">${av(t.agent)}<b>${esc(t.title)}</b><span class="tag ${t.status}">${t.status === 'back' ? 'back to you' : t.status === 'question' ? 'question' : 'failed'}</span><span class="spacer"></span><span class="muted small-t">${esc(game(t.gameId)?.name || 'Studio')}</span></div>
+    ...nd.t.map(t => `<div class="card need"><div class="row">${av(t.agent)}<b>${esc(t.title)}</b>${providerBadge(t)}<span class="tag ${t.status}">${t.status === 'back' ? 'back to you' : t.status === 'question' ? 'question' : 'failed'}</span><span class="spacer"></span><span class="muted small-t">${esc(game(t.gameId)?.name || 'Studio')}</span></div>
       <div style="margin:8px 0 10px">${md(t.status === 'question' ? t.question?.text : t.summary)}</div>${taskButtons(t)}</div>`),
     ...nd.todo.map(t => `<div class="card need"><div class="row nowrap">${av(t.agent)}<div style="flex:1"><b>Only you can do this:</b> ${esc(t.text)}<div class="muted small-t">${esc(game(t.gameId)?.name || 'Studio')}</div></div><button class="small ok" data-todo="${t.id}">Done</button></div></div>`),
   ].join('');
@@ -217,7 +228,7 @@ function home() {
       </div>
       <div>
         <h2>Live now</h2>
-        <div class="card">${liveNow()}<div class="muted small-t" style="margin-top:6px">Agents run on your Claude plan.</div></div>
+        <div class="card">${liveNow()}<div class="muted small-t" style="margin-top:6px">${providerLabels[S.settings.provider || 'claude']}</div></div>
         <div id="setupBox"></div>
       </div>
     </div></div>`;
@@ -241,7 +252,7 @@ function liveNow() {
   for (const a of S.agents) {
     const w = S.tasks.filter(t => t.agent === a.id && t.status === 'working' && inScope(t));
     const q = S.tasks.filter(t => t.agent === a.id && t.status === 'queued' && inScope(t)).length;
-    for (const t of w) rows.push(`<div class="live-agent on">${av(a.id)}<div style="min-width:0;flex:1"><b>${esc(a.name)}</b> <span class="ago">${esc(game(t.gameId)?.name || 'Studio')}</span><div class="step">On: ${esc(t.title)}</div><div class="step">${esc(t.lastStep || '')}</div></div><button class="small bad" data-stop="${t.id}" title="Stop">■</button></div>`);
+    for (const t of w) rows.push(`<div class="live-agent on">${av(a.id)}<div style="min-width:0;flex:1"><b>${esc(a.name)}</b> <span class="ago">${esc(game(t.gameId)?.name || 'Studio')}</span><div class="step">${providerBadge(t)} ${esc(t.title)}</div><div class="step">${esc(t.lastStep || '')}</div></div><button class="small bad" data-stop="${t.id}" title="Stop">■</button></div>`);
     if (!w.length && q) rows.push(`<div class="live-agent">${av(a.id)}<div style="flex:1"><b>${esc(a.name)}</b><div class="step">${q} waiting</div></div><span class="tag">${q} queued</span></div>`);
   }
   return rows.join('') || '<div class="empty">No agent is working right now.</div>';
@@ -353,7 +364,7 @@ function tasks() {
 }
 function taskCard(t) {
   const g = game(t.gameId);
-  return `<div class="card"><div class="row">${av(t.agent)}<b>${esc(t.title)}</b><span class="tag ${t.status}">${t.status === 'back' ? 'back to you' : t.status}</span>
+  return `<div class="card"><div class="row">${av(t.agent)}<b>${esc(t.title)}</b>${providerBadge(t)}<span class="tag ${t.status}">${t.status === 'back' ? 'back to you' : t.status}</span>
     <span class="spacer"></span><span class="muted small-t">${esc(g?.name || 'Studio')} · ${ago(t.endedAt || t.startedAt || t.createdAt)}${t.cost ? ` · $${t.cost.toFixed(2)}` : ''}</span></div>
     ${t.status === 'working' ? `<div class="row muted small-t" style="margin-top:8px"><span class="spin"></span>${esc(t.lastStep || 'Starting')}</div>` : ''}
     ${t.status === 'queued' && t.notBefore ? '<div class="muted small-t" style="margin-top:8px">Hit an error. Trying once more in a few minutes.</div>' : ''}${t.summary ? `<div style="margin-top:8px">${md(t.summary)}</div>` : ''}${t.status === 'question' ? `<p><b>${esc(t.question?.text)}</b></p>` : ''}
@@ -695,16 +706,18 @@ async function settings() {
   $('#page').innerHTML = `<div class="wrap" style="max-width:1000px"><h1>Settings</h1><p class="sub">Studio folder: <code>${esc(S.studio)}</code></p>
     <h2>Roblox Studio windows</h2><div class="card" id="studioList"><div class="row"><span class="spin"></span><span class="muted">Looking (up to 15 seconds)…</span></div></div>
     <h2>How your agents work</h2><div class="card">
-      <div class="grid3"><div><label>Agents at once (2 on Claude Pro, 3 on Max)</label><input id="sMax" type="number" min="1" max="6" value="${st.maxAgents}"></div>
-      <div><label>Model (blank = default · "sonnet" saves plan usage)</label><input id="sModel" value="${esc(st.model)}"></div>
+      <label for="sProvider">Agent provider</label><select id="sProvider">${Object.entries(providerLabels).map(([key, label]) => `<option value="${key}" ${key === st.provider ? 'selected' : ''}>${label}</option>`).join('')}</select>
+      <p class="muted small-t">Backup uses your signed-in Codex account when Claude hits a limit. New jobs return to Claude after reset. Running jobs finish with their current provider.</p>
+      <div class="grid3"><div><label>Agents at once</label><input id="sMax" type="number" min="1" max="6" value="${st.maxAgents}"></div>
+      <div><label>Claude model (blank uses default)</label><input id="sModel" value="${esc(st.model)}"></div>
       <div><label>Keep improving: quiet minutes before next batch</label><input id="sQuiet" type="number" min="5" value="${st.autoQuietMinutes}"></div></div>
-      <div class="row" style="margin-top:14px"><button class="primary" id="sSave">Save</button><span class="muted small-t">Usage so far (as Claude Code reports it): $${spent.toFixed(2)}</span></div></div>
+      <div class="row" style="margin-top:14px"><button class="primary" id="sSave">Save</button><span class="muted small-t">Jobs · Claude $${spent.toFixed(2)} · Codex ${num(S.tasks.reduce((n,t) => n + (t.codexTokens || 0), 0))} tokens</span></div></div>
     <h2>Rules your agents always follow</h2><div class="card"><p class="muted small-t" style="margin-top:0">Also set from the Lead chat: end a message with "make sure the agents know".</p>
       <div class="row"><label style="margin:0">Rules for</label><select id="rAgent">${['all', ...S.agents.map(a => a.id)].map(a => `<option value="${a}">${a === 'all' ? 'Every agent' : esc(agent(a).name)}</option>`).join('')}</select></div>
       <textarea id="rText" rows="8" style="margin-top:10px" placeholder="- One rule per line"></textarea><div class="row" style="margin-top:10px"><button id="rSave">Save rules</button></div></div>
     <h2>Your agents</h2><div class="cards">${S.agents.map(a => `<div class="card click" data-go="#/team/${a.id}"><div class="row">${av(a.id, true)}<b>${esc(a.name)}</b></div><p class="muted small-t">${esc(a.does)}</p></div>`).join('')}</div></div>`;
   bindCommon();
-  $('#sSave').onclick = async () => { await api('/api/settings', { maxAgents: Number($('#sMax').value), model: $('#sModel').value.trim(), autoQuietMinutes: Number($('#sQuiet').value) }); toast('Saved', 'ok'); };
+  $('#sSave').onclick = async () => { await api('/api/settings', { provider: $('#sProvider').value, maxAgents: Number($('#sMax').value), model: $('#sModel').value.trim(), autoQuietMinutes: Number($('#sQuiet').value) }); toast('Saved', 'ok'); };
   const showRules = () => { $('#rText').value = rules[$('#rAgent').value] || ''; };
   $('#rAgent').onchange = showRules; showRules();
   $('#rSave').onclick = async () => { await api('/api/rules', { agent: $('#rAgent').value, text: $('#rText').value }); rules[$('#rAgent').value] = $('#rText').value; toast('Rules saved', 'ok'); };

@@ -37,9 +37,13 @@ async function body(req) {
 
 function setup() {
   const checks = [];
-  let claudeOk = true;
-  try { execFileSync('which', [process.env.CLAUDE_BIN || 'claude']); } catch { claudeOk = false; }
-  checks.push({ name: 'Claude Code installed', ok: claudeOk, fix: 'Install Claude Code and sign in.' });
+  const mode = getState().settings.provider;
+  for (const [key, name] of [['claude', 'Claude Code'], ['codex', 'Codex']]) {
+    if (mode !== 'auto' && mode !== key) continue;
+    let ok = true;
+    try { execFileSync('which', [process.env[key.toUpperCase() + '_BIN'] || key]); } catch { ok = false; }
+    checks.push({ name: name + ' installed', ok, fix: 'Install ' + name + ' and sign in.' });
+  }
   checks.push({ name: 'Roblox Studio installed', ok: fs.existsSync('/Applications/RobloxStudio.app'), fix: 'Download Roblox Studio from create.roblox.com and open it once.' });
   checks.push({ name: 'Studio AI connection (MCP) found', ok: fs.existsSync(STUDIO_MCP_BIN), fix: 'In Studio: Assistant > … > Manage MCP Servers > turn on "Enable Studio as MCP server".' });
   checks.push({ name: 'Roblox build tools installed', ok: ['rojo', 'wally', 'blink', 'lune'].every(t => fs.existsSync(path.join(TOOLS_BIN, t))), fix: 'Ask Claude Code: "install rokit and the tools in app/template/rokit.toml".' });
@@ -246,6 +250,7 @@ const routes = {
 
   'POST /api/todos/done': (_, b) => update(s => { const t = s.todos.find(x => x.id === b.id); if (t) t.done = true; return { ok: true }; }),
   'POST /api/settings': (_, b) => {
+    if ('provider' in b && !['claude', 'codex', 'auto'].includes(b.provider)) return { error: 'Unknown provider' };
     const r = update(s => { Object.assign(s.settings, b); return s.settings; });
     tick();
     return r;

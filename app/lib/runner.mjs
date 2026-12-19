@@ -1,4 +1,4 @@
-// Runs agent jobs as headless Claude Code processes.
+// Runs headless Claude Code and Codex jobs.
 // Rules: at most settings.maxAgents at once. Each game has two lines:
 // - the main line (builder, tester): one job at a time, because they share one Studio window and src/.
 //   It stops when a job fails twice or asks the dev a question.
@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import {
-  ROOT, STUDIO, LOG_DIR, getState, update, feed, id, now, addChat,
+  ROOT, STUDIO, LOG_DIR, getState, update, feed, id, now, addChat, readChat,
 } from './store.mjs';
 import { createGame, gameDir, STAGES, TOOLS_BIN, lobbyName } from './games.mjs';
 
@@ -22,6 +22,23 @@ fs.mkdirSync(RULES_DIR, { recursive: true });
 import { STUDIO_MCP_BIN } from './studio.mjs';
 export { STUDIO_MCP_BIN };
 const MCP_CONFIG = path.join(STUDIO, 'mcp.json');
+
+import { runCodex } from './codex.mjs';
+
+const engines = { claude: runClaude, codex: runCodex };
+const names = { claude: 'Claude', codex: 'Codex' };
+
+export function nextProvider(s, time = Date.now()) {
+  const mode = s.settings.provider;
+  if (mode !== 'codex' && !(Date.parse(s.limitUntil) > time)) return 'claude';
+  if (['auto', 'codex'].includes(mode) && !(Date.parse(s.codexLimitUntil) > time)) return 'codex';
+  return null;
+}
+
+function recordLimit(provider, until) {
+  update(s => { s[provider === 'claude' ? 'limitUntil' : 'codexLimitUntil'] = until; });
+  feed({ agent: 'lead', text: `${names[provider]} limit reached. Retry after ${new Date(until).toLocaleString()}.` });
+}
 
 const running = new Map(); // taskId -> child process
 
@@ -91,7 +108,14 @@ function taskPrompt(task) {
   const others = s.tasks.filter(t => g && t.gameId === g.id && t.id !== task.id && ['queued', 'working', 'question', 'failed'].includes(t.status));
   const line = others.length ? `\n\nJobs already in line for this game (do not hand these out again):\n${others.map(t => `- ${t.agent}: ${t.title}`).join('\n')}` : '';
   const side = g && SIDE_AGENTS.has(task.agent) ? '\nThis job has no Studio access and may run while the Builder works: do not change files in src/.' : '';
-  return `${where}${past}${mcp}${side}${line}\n\n# Task: ${task.title}\n${task.brief || ''}${task.lead ? `\n\nLead's note: ${task.lead}` : ''}\n\nEnd with the factory block.`;
+  // Give each worker the same current brief and recent decisions, even on a fresh thread.
+  const context = g ? ['CLAUDE.md', 'NOTES.md'].map(file => {
+    const p = path.join(gameDir(g), file);
+    if (!fs.existsSync(p)) return '';
+    const body = fs.readFileSync(p, 'utf8');
+    return `\n\n${file} (read the full file if truncated)\n${file === 'NOTES.md' ? body.slice(-8000) : body.slice(0, 8000)}`;
+  }).join('') : '';
+  return `${where}${past}${mcp}${side}${line}${context}\n\n# Task: ${task.title}\n${task.brief || ''}${task.lead ? `\n\nLead's note: ${task.lead}` : ''}`;
 }
 
 /** Pull the ```factory {...}``` block out of an agent reply. */
@@ -229,6 +253,7 @@ export function answerQuestion(taskId, answer) {
     if (!t) return;
     t.status = 'queued';
     t.resumeWith = `The dev answered your question: ${answer}`;
+    (t.notes ||= []).push({ at: now(), text: (t.question?.text || 'Question') + ' — ' + answer });
     t.question = null;
   });
   tick();
@@ -241,7 +266,8 @@ export function tick() {
   try {
     const s = getState();
     if (s.settings.paused) return;
-    if (s.limitUntil && Date.parse(s.limitUntil) > Date.now()) return; // Claude usage limit: wait for the refresh
+    const provider = nextProvider(s);
+    if (!provider) return;
     const working = s.tasks.filter(t => t.status === 'working');
     let free = Math.max(1, Number(s.settings.maxAgents) || 1) - working.length;
     const busyLines = new Set(working.filter(t => t.gameId).map(lineOf));
@@ -255,24 +281,34 @@ export function tick() {
       if (!t.gameId && busyAgentsNoGame.has(t.agent)) continue;
       if (t.gameId) busyLines.add(lineOf(t)); else busyAgentsNoGame.add(t.agent);
       free--;
-      startTask(t);
+      startTask(t, provider);
     }
   } finally { ticking = false; }
 }
 
-function startTask(task) {
+function startTask(task, provider) {
   const s = getState();
   const g = s.games.find(x => x.id === task.gameId);
   const cwd = g ? gameDir(g) : STUDIO;
   const agent = agentById[task.agent];
-  const resume = task.sessionId && task.resumeWith;
-  const prompt = resume ? `${task.resumeWith}\n\nEnd with the factory block.` : taskPrompt(task);
-  setTask(task.id, { status: 'working', startedAt: now(), lastStep: 'Starting', resumeWith: null, notBefore: null });
+  const previous = task.provider || 'claude';
+  const resumeId = previous === provider && task.resumeWith ? task.sessionId : null;
+  const history = (task.notes || []).map(n => n.text);
+  // Older saved tasks can carry the owner's reply only in resumeWith.
+  if (task.resumeWith?.startsWith('The dev ') && !history.length) history.push(task.resumeWith);
+  const handoff = task.startedAt ? `
+Previous attempt by ${names[previous]}. Check NOTES.md, changed files and available Studio state before continuing. Verify completed work and avoid repeating it.
+Last progress: ${task.progress || task.lastStep || 'unknown'}
+${previous === provider ? task.resumeWith || '' : 'Starting a new session with the same assignment.'}` : '';
+  const prompt = [taskPrompt(task), history.length && 'Owner feedback and answers:\n' + history.join('\n'), handoff,
+    'End with the factory block.'].filter(Boolean).join('\n\n');
+  setTask(task.id, { provider, sessionId: resumeId || null, status: 'working', startedAt: now(), lastStep: 'Starting', resumeWith: null, notBefore: null });
   const captures = [];
-  feed({ agent: task.agent, gameId: task.gameId, taskId: task.id, text: `Started: ${task.title}` });
-  const child = runClaude({
+  const attempt = id();
+  feed({ agent: task.agent, gameId: task.gameId, taskId: task.id, text: `Started with ${names[provider]}: ${task.title}` });
+  const child = engines[provider]({
     prompt, system: systemPrompt(task.agent), cwd, effort: agent.effort,
-    resumeId: resume ? task.sessionId : null, logName: task.id, studio: !(g && SIDE_AGENTS.has(task.agent)), research: SIDE_AGENTS.has(task.agent),
+    resumeId, logName: task.id, studio: !SIDE_AGENTS.has(task.agent), research: SIDE_AGENTS.has(task.agent),
     onSession: sid => setTask(task.id, { sessionId: sid }),
     onImage: src => {
       if (!g) return;
@@ -280,28 +316,25 @@ function startTask(task) {
       fs.mkdirSync(dir, { recursive: true });
       const n = (captures.length + 1);
       const ext = (src.media_type || 'image/png').split('/')[1].replace('jpeg', 'jpg');
-      const rel = `review/captures/${task.id}-${n}.${ext}`;
+      const rel = `review/captures/${task.id}-${attempt}-${n}.${ext}`;
       fs.writeFileSync(path.join(gameDir(g), rel), Buffer.from(src.data, 'base64'));
       captures.push(rel);
     },
     onStep: (text, isTalk) => {
-      setTask(task.id, { lastStep: text });
+      setTask(task.id, { lastStep: text, ...(isTalk && !/hit your .*limit/i.test(text) ? { progress: text } : {}) });
       if (isTalk) feed({ agent: task.agent, gameId: task.gameId, taskId: task.id, text });
     },
-    onDone: ({ text, cost, error, stopped, limitUntil }) => {
+    onDone: ({ text, cost, tokens, error, stopped, limitUntil }) => {
       running.delete(task.id);
       const { clean, data } = parseFactory(text);
+      if (tokens) setTask(task.id, { codexTokens: (task.codexTokens || 0) + tokens });
+      if (!error && !data?.summary) error = 'Missing factory report';
       const prevCost = getState().tasks.find(x => x.id === task.id)?.cost || 0;
       if (stopped) {
         setTask(task.id, { status: 'back', summary: 'You stopped it. Send back to carry on.', endedAt: now(), cost: prevCost + cost });
       } else if (error && limitUntil) {
-        const saved = getState().tasks.find(x => x.id === task.id)?.sessionId;
-        update(st => { st.limitUntil = limitUntil; });
-        setTask(task.id, {
-          status: 'queued', cost: prevCost + cost,
-          resumeWith: saved ? 'You were cut off by the Claude usage limit, which has now refreshed. Check what is already done and the state of Studio, then carry on from there.' : null,
-        });
-        feed({ agent: task.agent, gameId: task.gameId, taskId: task.id, text: `Claude usage limit reached. Carries on by itself after ${new Date(limitUntil).toLocaleString()}: ${task.title}` });
+        recordLimit(provider, limitUntil);
+        setTask(task.id, { status: 'queued', cost: prevCost + cost, resumeWith: 'Interrupted by a usage limit. Continue the assignment.' });
       } else if (error && !task.retried) {
         const saved = getState().tasks.find(x => x.id === task.id)?.sessionId;
         setTask(task.id, {
@@ -341,26 +374,41 @@ export function chatWith(agentId, text, gameId = null) {
   const a = agentById[agentId] || agentById.lead;
   addChat(a.id, { from: 'dev', text, gameId });
   if (a.id in chatBusy) { addChat(a.id, { from: 'system', text: `${a.name} is still answering. Your message is saved; send again when it replies.` }); return; }
-  chatBusy[a.id] = 'Thinking';
+  startChat(a, text, gameId);
+}
+
+function startChat(a, text, gameId) {
+  const provider = nextProvider(getState());
+  if (!provider) {
+    addChat(a.id, { from: 'system', gameId, text: 'Usage limit reached. Please resend after the reset.' });
+    return;
+  }
+  chatBusy[a.id] = names[provider] + ' is thinking';
   const s = getState();
   const g = s.games.find(x => x.id === gameId);
-  const key = `${a.id}:${g ? g.id : 'studio'}`; // sessions belong to a folder, so one per agent per game
+  const key = `${a.id}:${g ? g.id : 'studio'}${provider === 'codex' ? ':codex' : ''}`; // sessions belong to a folder, so one per agent per game
   const sid = s.chatSessions?.[key] || null;
   const handoff = a.id === 'lead'
     ? 'Then the factory block (use "tasks" with a "gameId" on each task to hand out work).'
     : 'This is a chat: answer questions directly. For real work, put a task in the factory block (to yourself or another agent) instead of doing a big change here.';
   const prompt = `${studioSummary()}\n${g ? `The dev is looking at the game "${g.name}" (id ${g.id}). Game folder: ${gameDir(g)}\n` : ''}\nThe dev says:\n${text}\n\nReply in plain short words. ${handoff}`;
   update(st => { st.chatBusy = { ...chatBusy }; });
-  runClaude({
-    prompt, system: systemPrompt(a.id), cwd: g ? gameDir(g) : STUDIO, effort: a.effort,
-    research: SIDE_AGENTS.has(a.id), resumeId: sid, logName: `chat-${a.id}-${Date.now()}`,
+  const recent = readChat(a.id).slice(0, -1).filter(m => (m.gameId || null) === gameId && m.from !== 'system')
+    .slice(-8).map(m => m.from + ': ' + String(m.text).slice(0, 1000)).join('\n');
+  engines[provider]({
+    studio: true, prompt: recent ? 'Recent chat for context only:\n' + recent + '\n' + prompt : prompt, system: systemPrompt(a.id), cwd: g ? gameDir(g) : STUDIO, effort: a.effort,
+    research: SIDE_AGENTS.has(a.id), resumeId: sid, logName: `chat-${a.id}-${provider}-${Date.now()}`,
     onSession: newSid => update(st => { st.chatSessions = { ...(st.chatSessions || {}), [key]: newSid }; }),
     onStep: t => { chatBusy[a.id] = t; update(st => { st.chatBusy = { ...chatBusy }; }); },
-    onDone: ({ text, error }) => {
+    onDone: ({ text: reply, error, limitUntil }) => {
       delete chatBusy[a.id];
       update(st => { st.chatBusy = { ...chatBusy }; });
-      const { clean, data } = parseFactory(text);
-      if (error && !clean) { addChat(a.id, { from: 'system', text: `${a.name} failed: ${error}` }); return; }
+      if (limitUntil) {
+        recordLimit(provider, limitUntil);
+        if (nextProvider(getState())) return startChat(a, text, gameId);
+      }
+      const { clean, data } = parseFactory(reply);
+      if (error) { addChat(a.id, { from: 'system', text: `${a.name} failed: ${error}` }); return; }
       let newGameId = gameId;
       try { newGameId = applyFactory(data, { agent: a.id, gameId, taskId: null }) || gameId; } catch (e) { console.error(e); }
       const handed = (data?.tasks || []).map(t => `${agentById[t.agent]?.name || t.agent}: ${t.title}`);
@@ -393,7 +441,7 @@ function runClaude({ prompt, system, cwd, effort, resumeId, logName, onSession, 
   if (s.settings.model) args.push('--model', s.settings.model);
   if (resumeId) args.push('--resume', resumeId);
 
-  const log = fs.createWriteStream(path.join(LOG_DIR, `${logName}.jsonl`));
+  const log = fs.createWriteStream(path.join(LOG_DIR, `${logName}.jsonl`), { flags: 'a' });
   const child = spawn(process.env.CLAUDE_BIN || 'claude', args, { cwd, env: { ...process.env, PATH: `${TOOLS_BIN}:${process.env.PATH}` }, stdio: ['ignore', 'pipe', 'pipe'] });
   let buf = '', resultText = '', lastText = '', cost = 0, error = null, stderr = '', limit = null;
 
