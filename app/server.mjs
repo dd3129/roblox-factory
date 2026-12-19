@@ -8,7 +8,7 @@ import {
 } from './lib/store.mjs';
 import { listStudios } from './lib/studio.mjs';
 import { TARGETS, refresh, readSnapshots, attention, universeFromPlace, startLiveLoop } from './lib/liveops.mjs';
-import { createGame, gameDir, refreshClaudeMd, STAGES } from './lib/games.mjs';
+import { createGame, gameDir, refreshClaudeMd, STAGES, TOOLS_BIN, listPlans, lobbyName, milestones, hasDesign } from './lib/games.mjs';
 import {
   AGENTS, queueTask, stopTask, sendBack, answerQuestion, chatWith, tick, recover, autopilot,
   readRules, writeRules, addRule, isLeadBusy, STUDIO_MCP_BIN,
@@ -42,12 +42,43 @@ function setup() {
   checks.push({ name: 'Claude Code installed', ok: claudeOk, fix: 'Install Claude Code and sign in.' });
   checks.push({ name: 'Roblox Studio installed', ok: fs.existsSync('/Applications/RobloxStudio.app'), fix: 'Download Roblox Studio from create.roblox.com and open it once.' });
   checks.push({ name: 'Studio AI connection (MCP) found', ok: fs.existsSync(STUDIO_MCP_BIN), fix: 'In Studio: Assistant > … > Manage MCP Servers > turn on "Enable Studio as MCP server".' });
+  checks.push({ name: 'Roblox build tools installed', ok: ['rojo', 'wally', 'blink', 'lune'].every(t => fs.existsSync(path.join(TOOLS_BIN, t))), fix: 'Ask Claude Code: "install rokit and the tools in app/template/rokit.toml".' });
   return checks;
 }
 
 function safeJoin(base, rel) {
   const p = path.resolve(base, rel);
   return p.startsWith(path.resolve(base) + path.sep) ? p : null;
+}
+
+/** The "Start building" button: checks the game is ready, then sends the Lead one build step. */
+async function startBuilding({ id, milestone = '' }) {
+  const find = () => getState().games.find(x => x.id === id);
+  const busy = () => getState().tasks.some(t => t.gameId === id && ['queued', 'working', 'question'].includes(t.status));
+  const g = find();
+  if (!g) return { ok: false, error: 'That game was not found.' };
+  if (!hasDesign(g)) return { ok: false, error: 'This game has no plan yet. Ask the Designer to write it first (Design doc tab).' };
+  const steps = milestones(g);
+  const step = steps.find(m => m.id === milestone);
+  if (steps.length && !step) return { ok: false, error: 'Pick a build step from the plan.' };
+  if (busy()) return { ok: false, error: 'This game still has open jobs. Wait for them to finish, or answer their questions.' };
+  const st = await listStudios({ fresh: true });
+  if (!st.studios.some(x => x.name === g.placeName)) {
+    const open = st.studios.map(x => `"${x.name}"`).join(', ');
+    return { ok: false, error: `No Studio window is named "${g.placeName}". ${open ? `Open now: ${open}. Use Find open windows to link the right one.` : 'Open the place in Roblox Studio first.'}` };
+  }
+  if (!find() || busy()) return { ok: false, error: 'This game already has a job running.' }; // a second click while Studio was answering
+  const brief = step
+    ? `Read CLAUDE.md, NOTES.md and the part of design.md about build step ${step.id}. The plan is approved: do not rewrite it. The folder setup (tools, libraries, project files, save library) is already done: check it, do not redo it.
+Hand out only step ${step.id} in "tasks", as small jobs in the order they must run. Skip anything already finished. Make the last job a tester job that checks every "done when" point of ${step.id} and reports pass or fail in plain words. Do not hand out later steps. Put anything only the dev can do in "todo".`
+    : 'Read CLAUDE.md, NOTES.md and design.md. The plan is approved: do not rewrite it. Hand out the next small set of builder jobs from its build plan in "tasks", in order. Make the last job a tester job that checks the result and reports in plain words. Put anything only the dev can do in "todo".';
+  update(s => {
+    const x = s.games.find(y => y.id === id);
+    x.milestone = step?.id || '';
+    if (['idea', 'design'].includes(x.stage)) x.stage = 'first-build';
+  });
+  queueTask({ agent: 'lead', gameId: id, title: step ? `Build ${step.id}: ${step.title}` : 'Build the next part', brief, origin: 'dev' });
+  return { ok: true };
 }
 
 const routes = {
@@ -150,11 +181,13 @@ const routes = {
   'POST /api/rules': (_, b) => { writeRules(b.agent, b.text || ''); return { ok: true }; },
   'POST /api/rules/add': (_, b) => { addRule(b.agent || 'all', b.text || ''); return { ok: true }; },
 
-  'POST /api/games': (_, b) => createGame({ name: b.name || 'New game', pitch: b.pitch || '', look: b.look || 'Stud', placeName: b.placeName || '' }),
+  'POST /api/games': (_, b) => createGame({ name: b.name || 'New game', pitch: b.pitch || '', look: b.look || 'Stud', placeName: b.placeName || '', plan: b.plan || '', twoPlaces: !!b.twoPlaces }),
+  'GET /api/plans': () => listPlans(),
+  'POST /api/games/build': (_, b) => startBuilding(b),
   'POST /api/games/update': (_, b) => update(s => {
     const g = s.games.find(x => x.id === b.id);
     if (!g) return null;
-    for (const k of ['name', 'pitch', 'look', 'placeName', 'placeId', 'universeId', 'stage', 'keepImproving', 'finished', 'budget']) {
+    for (const k of ['name', 'pitch', 'look', 'placeName', 'lobbyPlaceName', 'placeId', 'universeId', 'stage', 'keepImproving', 'finished', 'budget']) {
       if (k in b) g[k] = b[k];
     }
     setTimeout(() => refreshClaudeMd(g), 0);
@@ -170,7 +203,7 @@ const routes = {
     if (!g) return null;
     const read = f => { const p = path.join(gameDir(g), f); return fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : ''; };
     const refs = fs.existsSync(path.join(gameDir(g), 'references')) ? fs.readdirSync(path.join(gameDir(g), 'references')).filter(f => !f.startsWith('.')) : [];
-    return { design: read('design.md'), notes: read('NOTES.md'), brief: read('CLAUDE.md'), references: refs, folder: gameDir(g) };
+    return { design: read('design.md'), notes: read('NOTES.md'), brief: read('CLAUDE.md'), references: refs, folder: gameDir(g), lobbyName: lobbyName(g), milestones: milestones(g), hasDesign: hasDesign(g) };
   },
   'POST /api/games/reference': (_, b) => {
     const g = getState().games.find(x => x.id === b.id);

@@ -408,6 +408,29 @@ function games() {
   $('#ng').onclick = newGameModal;
 }
 
+/** The "Start building" card: one button for the next build step in the plan. */
+function buildCard(g, doc, open) {
+  const steps = doc.milestones || [];
+  const at = steps.findIndex(m => m.id === g.milestone);
+  const name = m => `${m.id}${m.title ? `: ${m.title}` : ''}`;
+  const busy = open.some(t => ['queued', 'working', 'question'].includes(t.status));
+  const btn = (m, label, main) => `<button class="${main ? 'primary' : 'small'}" data-build="${esc(m)}">${esc(label)}</button>`;
+  let text, buttons = '';
+  if (!doc.hasDesign) text = 'No plan yet. Ask the Designer to write one in the Design doc tab.';
+  else if (busy) text = `${at >= 0 ? `Working on ${name(steps[at])}. ` : ''}The next step unlocks when the open jobs are finished.`;
+  else if (!steps.length) { text = 'Sends the Lead the next part of the plan.'; buttons = btn('', g.milestone === undefined ? 'Start building' : 'Build the next part', true); }
+  else if (at < 0) { text = `The plan has ${steps.length} steps. This starts the first one only.`; buttons = btn(steps[0].id, `Start building ${name(steps[0])}`, true); }
+  else {
+    const next = steps[at + 1];
+    const failed = open.some(t => t.status === 'failed');
+    text = failed ? `A job failed during ${name(steps[at])}. See the Work tab before you go on.` : `No open jobs for ${name(steps[at])}. Check the tester's result before you go on.`;
+    const stay = btn(steps[at].id, `Keep working on ${steps[at].id}`, failed || !next);
+    const go = next ? btn(next.id, `Start ${name(next)}`, !failed) : '';
+    buttons = failed ? stay + go : go + stay;
+  }
+  return `<div class="card"><h3>Build</h3><p class="muted small-t">${esc(text)}</p><div class="row">${buttons}</div><div id="buildMsg" class="muted small-t" style="margin-top:8px"></div></div>`;
+}
+
 let gameTab = 'overview';
 async function gamePage(gid) {
   const g = game(gid);
@@ -435,18 +458,30 @@ async function gamePage(gid) {
         <label>Studio window (agents work only in the Studio window with this name)</label>
         <div class="row nowrap"><input id="fPlace" value="${esc(g.placeName)}"><button class="small" id="fFind">Find open windows</button></div>
         <div id="fStudios" class="row" style="margin-top:8px"></div>
+        ${doc.lobbyName ? `<label>Lobby window (second place)</label><input id="fLobby" value="${esc(doc.lobbyName)}">` : ''}
         <label>Pitch</label><textarea id="fPitch">${esc(g.pitch)}</textarea>
         <div class="row nowrap"><div style="flex:1"><label>Look</label><select id="fLook" style="width:100%">${['Stud', 'Stylized', 'Realistic', 'Custom'].map(l => `<option ${l === g.look ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
         <div style="flex:1"><label>Art and sound budget ($)</label><input id="fBudget" type="number" min="0" value="${g.budget}"></div></div>
         <div class="row" style="margin-top:14px"><button class="primary" id="fSave">Save</button></div>
       </div>
     </div><div>
+      ${buildCard(g, doc, open)}
       <div class="card"><div class="row"><h3 style="margin:0">Keep improving</h3><span class="spacer"></span><button id="fAuto" class="small ${g.keepImproving ? 'ok' : ''}">${g.keepImproving ? 'On' : 'Off'}</button></div>
         <p class="muted small-t">When on, after ${S.settings.autoQuietMinutes} quiet minutes the Lead plans the next batch for this game. Turn it off or press Mark finished to stop.</p></div>
       <div class="card"><h3>Folder</h3><code style="word-break:break-all;display:block">${esc(doc.folder)}</code></div>
       <h2>Activity</h2><div class="card feed">${FEED.filter(e => e.gameId === g.id).slice(0, 12).map(feedItem).join('') || '<div class="empty">No activity yet.</div>'}</div>
     </div></div>`;
-    $('#fSave').onclick = async () => { await api('/api/games/update', { id: g.id, placeName: $('#fPlace').value, pitch: $('#fPitch').value, look: $('#fLook').value, budget: Number($('#fBudget').value) }); toast('Saved', 'ok'); };
+    $('#fSave').onclick = async () => { await api('/api/games/update', { id: g.id, placeName: $('#fPlace').value, ...($('#fLobby') ? { lobbyPlaceName: $('#fLobby').value } : {}), pitch: $('#fPitch').value, look: $('#fLook').value, budget: Number($('#fBudget').value) }); toast('Saved', 'ok'); };
+    $$('[data-build]').forEach(b => b.onclick = async () => {
+      $$('[data-build]').forEach(x => { x.disabled = true; });
+      $('#buildMsg').innerHTML = '<span class="spin"></span> Checking Studio (up to 15 seconds)…';
+      let r;
+      try { r = await api('/api/games/build', { id: g.id, milestone: b.dataset.build }); } catch { r = { ok: false, error: 'The dashboard did not answer. Is it still running?' }; }
+      if (r.ok) { toast('Sent to the Lead', 'ok'); return gamePage(gid); }
+      if (!$('#buildMsg')) return;
+      $('#buildMsg').textContent = r.error || 'That did not work.';
+      $$('[data-build]').forEach(x => { x.disabled = false; });
+    });
     $('#fAuto').onclick = () => api('/api/games/update', { id: g.id, keepImproving: !g.keepImproving });
     $('#fFind').onclick = async () => {
       $('#fStudios').innerHTML = '<span class="spin"></span><span class="muted small-t">Looking (up to 15 seconds)…</span>';
@@ -715,20 +750,26 @@ function newTaskModal(pre = {}) {
     };
   });
 }
-function newGameModal() {
-  modal(`<h3>New game</h3><p class="muted small-t">Makes the game's folder. Then the Designer writes the design doc. Want ideas first? Use <a class="link" href="#/pitches" data-close>Pitches</a>.</p>
+async function newGameModal() {
+  const plans = await api('/api/plans').catch(() => []);
+  modal(`<h3>New game</h3><p class="muted small-t">Makes the game's folder with tools and save system ready. Want ideas first? Use <a class="link" href="#/pitches" data-close>Pitches</a>.</p>
     <label>Name</label><input id="gName" placeholder="e.g. Sky Fishing Isles">
     <label>Pitch: one line, plus the hit it follows</label><textarea id="gPitch" placeholder="Catch fish on floating islands, sell them, upgrade your rod and boat. Follows the biggest fishing hit's loop."></textarea>
     <label>Look</label><select id="gLook" style="width:100%"><option>Stud</option><option>Stylized</option><option>Realistic</option><option>Custom</option></select>
-    <label class="row" style="color:var(--text)"><input type="checkbox" id="gDesign" checked style="width:auto"> Ask the Designer to write the design doc now</label>
+    <label>Plan</label><select id="gPlan" style="width:100%"><option value="">No plan yet</option>${plans.map(p => `<option value="${esc(p.file)}">Use: ${esc(p.title)}</option>`).join('')}</select>
+    <label class="row" style="color:var(--text)"><input type="checkbox" id="gTwo" style="width:auto"> Two places: a lobby, and a separate place for each run</label>
+    <label class="row" id="gDesignRow" style="color:var(--text)"><input type="checkbox" id="gDesign" checked style="width:auto"> Ask the Designer to write the design doc now</label>
     <div class="modal-actions"><button data-close>Cancel</button><button class="primary" id="gok">Create</button></div>`, close => {
     $('#gName').focus();
+    $('#gPlan').onchange = () => { $('#gDesignRow').style.display = $('#gPlan').value ? 'none' : ''; };
     $('#gok').onclick = async () => {
       const name = $('#gName').value.trim();
       if (!name) return;
-      const g = await api('/api/games', { name, pitch: $('#gPitch').value.trim(), look: $('#gLook').value });
-      if ($('#gDesign').checked) await api('/api/tasks', { agent: 'designer', gameId: g.id, title: 'Write the design doc', brief: 'Write design.md from the pitch. Ask me up to 3 questions if something big is unclear.' });
+      const g = await api('/api/games', { name, pitch: $('#gPitch').value.trim(), look: $('#gLook').value, plan: $('#gPlan').value, twoPlaces: $('#gTwo').checked });
+      if (!g?.id) return toast(g?.error || 'Could not create the game', 'bad');
+      if (!$('#gPlan').value && $('#gDesign').checked) await api('/api/tasks', { agent: 'designer', gameId: g.id, title: 'Write the design doc', brief: 'Write design.md from the pitch. Ask me up to 3 questions if something big is unclear.' });
       close(); toast(`${name} created`, 'ok');
+      await load(); // the game page needs the new game in S
       location.hash = `#/game/${g.id}`;
     };
   });

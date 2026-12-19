@@ -7,7 +7,7 @@ import { spawn } from 'node:child_process';
 import {
   ROOT, STUDIO, LOG_DIR, getState, update, feed, id, now, addChat,
 } from './store.mjs';
-import { createGame, gameDir, STAGES } from './games.mjs';
+import { createGame, gameDir, STAGES, TOOLS_BIN, lobbyName } from './games.mjs';
 
 const AGENTS_DIR = path.join(ROOT, 'app', 'agents');
 export const AGENTS = JSON.parse(fs.readFileSync(path.join(AGENTS_DIR, 'agents.json'), 'utf8'));
@@ -77,7 +77,7 @@ function taskPrompt(task) {
   const s = getState();
   const g = s.games.find(x => x.id === task.gameId);
   const where = g
-    ? `Game: ${g.name} (id ${g.id}), stage ${g.stage}. Studio place to use: "${g.placeName}"${g.placeId ? ` (place id ${g.placeId})` : ''}. Game folder: ${gameDir(g)}`
+    ? `Game: ${g.name} (id ${g.id}), stage ${g.stage}. Studio place to use: "${g.placeName}"${g.placeId ? ` (place id ${g.placeId})` : ''}.${lobbyName(g) ? ` Lobby place, only for lobby or teleport jobs: "${lobbyName(g)}".` : ''} Game folder: ${gameDir(g)}`
     : `Studio-wide job. Studio folder: ${STUDIO}`;
   const mcp = studioMcpAvailable() ? '' : '\nNote: Roblox Studio is not installed on this computer yet, so Studio tools are unavailable. Do file work only and add a todo if Studio is needed.';
   return `${where}${mcp}\n\n# Task: ${task.title}\n${task.brief || ''}${task.lead ? `\n\nLead's note: ${task.lead}` : ''}\n\nEnd with the factory block.`;
@@ -327,6 +327,9 @@ function runClaude({ prompt, system, cwd, effort, resumeId, logName, onSession, 
     '--permission-mode', 'acceptEdits',
     '--allowedTools', 'Read', 'Write', 'Edit', 'Glob', 'Grep', 'WebSearch', 'WebFetch', 'Skill', 'TodoWrite',
     'Bash(git:*)', 'Bash(ls:*)', 'Bash(sleep:*)', 'Bash(mkdir:*)', 'Bash(cp:*)', 'Bash(mv:*)', 'mcp__Roblox_Studio',
+    // Roblox build tools. `rojo upload` is left out on purpose: agents never publish.
+    'Bash(rojo build:*)', 'Bash(rojo sourcemap:*)', 'Bash(wally install:*)', 'Bash(blink:*)', 'Bash(lune run:*)',
+    'Bash(selene:*)', 'Bash(stylua:*)', 'Bash(rokit install:*)',
     '--strict-mcp-config', '--mcp-config', MCP_CONFIG,
     '--add-dir', STUDIO, '--add-dir', path.join(ROOT, 'app', 'agents'), '--add-dir', path.join(ROOT, '.claude'),
   ];
@@ -335,7 +338,7 @@ function runClaude({ prompt, system, cwd, effort, resumeId, logName, onSession, 
   if (resumeId) args.push('--resume', resumeId);
 
   const log = fs.createWriteStream(path.join(LOG_DIR, `${logName}.jsonl`));
-  const child = spawn(process.env.CLAUDE_BIN || 'claude', args, { cwd, env: process.env, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(process.env.CLAUDE_BIN || 'claude', args, { cwd, env: { ...process.env, PATH: `${TOOLS_BIN}:${process.env.PATH}` }, stdio: ['ignore', 'pipe', 'pipe'] });
   let buf = '', resultText = '', lastText = '', cost = 0, error = null, stderr = '';
 
   child.stdout.on('data', chunk => {
