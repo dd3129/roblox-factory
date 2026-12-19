@@ -357,8 +357,9 @@ ${previous === provider ? task.resumeWith || '' : 'Starting a new session with t
       setTask(task.id, { lastStep: text, ...(isTalk && !/hit your .*limit/i.test(text) ? { progress: text } : {}) });
       if (isTalk) feed({ agent: task.agent, gameId: task.gameId, taskId: task.id, text });
     },
-    onDone: ({ text, cost, usage, error, stopped, limitUntil, denied = [] }) => {
+    onDone: ({ text, cost, usage, error, stopped, limitUntil, denied = [], claudeTokens = 0 }) => {
       running.delete(task.id);
+      if (claudeTokens) setTask(task.id, { claudeTokens: (getState().tasks.find(x => x.id === task.id)?.claudeTokens || 0) + claudeTokens });
       const { clean, data } = parseFactory(text);
       if (usage) setTask(task.id, usage);
       if (!error && !data?.summary) error = 'Missing factory report';
@@ -479,6 +480,8 @@ function runClaude({ prompt, system, cwd, effort, resumeId, logName, onSession, 
     'Bash(rojo build:*)', 'Bash(rojo sourcemap:*)', 'Bash(wally install:*)', 'Bash(blink:*)', 'Bash(lune run:*)',
     'Bash(selene:*)', 'Bash(stylua:*)', 'Bash(rokit install:*)',
     '--strict-mcp-config', '--mcp-config', studio ? MCP_CONFIG : '{"mcpServers":{}}',
+    // skip the owner's personal Claude setup (their plugins, skills, agents): about 7K tokens per step that agents never use
+    '--setting-sources', 'project,local',
     '--add-dir', STUDIO, '--add-dir', path.join(ROOT, 'app', 'agents'), '--add-dir', path.join(ROOT, '.claude'),
     // planning agents: the repo's skills (app/skills links to .claude/skills) and past research
     ...(research ? ['app/skills', 'reports', 'research_notes', 'ideas'].map(d => path.join(ROOT, d)).filter(d => fs.existsSync(d)).flatMap(d => ['--add-dir', d]) : []),
@@ -489,7 +492,7 @@ function runClaude({ prompt, system, cwd, effort, resumeId, logName, onSession, 
 
   const log = fs.createWriteStream(path.join(LOG_DIR, `${logName}.jsonl`), { flags: 'a' });
   const child = spawn(process.env.CLAUDE_BIN || 'claude', args, { cwd, env: { ...process.env, PATH: `${TOOLS_BIN}:${process.env.PATH}` }, stdio: ['ignore', 'pipe', 'pipe'] });
-  let buf = '', resultText = '', lastText = '', cost = 0, error = null, stderr = '', limit = null;
+  let buf = '', resultText = '', lastText = '', cost = 0, error = null, stderr = '', limit = null, tokens = 0;
 
   child.stdout.on('data', chunk => {
     log.write(chunk);
@@ -523,6 +526,8 @@ function runClaude({ prompt, system, cwd, effort, resumeId, logName, onSession, 
         const part = ev.result || lastText;
         if (part.includes('```factory') || !resultText.includes('```factory')) resultText = part;
         cost = ev.total_cost_usd || 0;
+        const u = ev.usage || {};
+        tokens += (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.output_tokens || 0);
         if (ev.is_error) error = ev.result || ev.subtype || 'error';
         if (ev.session_id) onSession?.(ev.session_id);
       }
@@ -537,7 +542,7 @@ function runClaude({ prompt, system, cwd, effort, resumeId, logName, onSession, 
     const usedUp = error && (limit?.status === 'rejected' || /(usage|session|weekly|5-hour) limit|hit your limit/i.test(error));
     const resets = (limit?.resetsAt || 0) * 1000;
     const limitUntil = usedUp ? new Date(resets > Date.now() ? resets + 60_000 : Date.now() + 30 * 60_000).toISOString() : null;
-    onDone({ text: resultText || lastText, cost, error, limitUntil, stopped: !!child.__stopped });
+    onDone({ text: resultText || lastText, cost, error, limitUntil, claudeTokens: tokens, stopped: !!child.__stopped });
   });
   return child;
 }

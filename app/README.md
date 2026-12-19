@@ -11,6 +11,7 @@ Local dashboard that runs a small team of Claude Code or Codex agents to build R
 - Under **Settings → Agent provider**, choose **Claude with Codex backup** (default), **Codex with Claude backup**, **Claude only**, or **Codex only**, then **Save**. Sign in to the selected command-line tools first.
 - Jobs run in the game folder using `claude -p` or `codex exec`. Codex uses its default model and workspace-write sandbox. Both receive the same role, game brief, recent notes and assignment.
 - Both providers get the project skill paths directly from `.claude/skills/` and the shared factory memory index path when present. This also works inside a separate game repository.
+- Claude jobs use `--setting-sources project,local`: the owner's personal plugins and skills don't load (about 7K tokens less per step). Repo skills and Studio tools still do. Job cards show tokens for both providers.
 - Codex reads game rules from `CLAUDE.md` and uses the same effort level as Claude for each role. Background Codex jobs skip personal config and use explicit factory settings. Plugin hooks and built-in tools can differ.
 - New game can start from a finished plan in `reports/` and can have two places (lobby + run). Its folder gets the tools, libraries and save system by itself.
 - "Start building" on the game page sends the Lead one build step at a time. Steps are headings like `### M0 — Tech spike` in `design.md`.

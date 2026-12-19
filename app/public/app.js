@@ -390,7 +390,7 @@ function tasks() {
 function taskCard(t) {
   const g = game(t.gameId);
   return `<div class="card"><div class="row">${av(t.agent)}<b>${esc(t.title)}</b>${providerBadge(t)}<span class="tag ${t.status}">${t.status === 'back' ? 'back to you' : t.status}</span>
-    <span class="spacer"></span><span class="muted small-t">${esc(g?.name || 'Studio')} · ${ago(t.endedAt || t.startedAt || t.createdAt)}${t.cost ? ` · $${t.cost.toFixed(2)}` : ''}</span></div>
+    <span class="spacer"></span><span class="muted small-t">${esc(g?.name || 'Studio')} · ${ago(t.endedAt || t.startedAt || t.createdAt)}${t.cost ? ` · $${t.cost.toFixed(2)}` : ''}${t.claudeTokens || t.codexTokens ? ` · ${num((t.claudeTokens || 0) + (t.codexTokens || 0))} tokens` : ''}</span></div>
     ${t.status === 'working' ? `<div class="row muted small-t" style="margin-top:8px"><span class="spin"></span>${esc(t.lastStep || 'Starting')}</div>` : ''}
     ${t.status === 'queued' && t.notBefore ? '<div class="muted small-t" style="margin-top:8px">Hit an error. Trying once more in a few minutes.</div>' : ''}${t.summary ? `<div style="margin-top:8px">${md(t.summary)}</div>` : ''}${t.status === 'question' ? `<p><b>${esc(t.question?.text)}</b></p>` : ''}
     ${t.codexStats ? `<div class="muted small-t">Codex · ${num(t.codexStats.fresh)} fresh input · ${num(t.codexStats.cached)} cached input · ${num(t.codexStats.output)} output · ${t.codexStats.studioCalls} Studio calls · ${t.codexStats.starts} starts</div>` : ''}
