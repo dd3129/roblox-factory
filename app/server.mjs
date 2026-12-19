@@ -59,7 +59,7 @@ function safeJoin(base, rel) {
 /** The "Start building" button: checks the game is ready, then sends the Lead one build step. */
 async function startBuilding({ id, milestone = '' }) {
   const find = () => getState().games.find(x => x.id === id);
-  const busy = () => getState().tasks.some(t => t.gameId === id && ['queued', 'working', 'question'].includes(t.status));
+  const busy = () => getState().tasks.some(t => t.gameId === id && ['queued', 'working', 'question', 'failed'].includes(t.status));
   const g = find();
   if (!g) return { ok: false, error: 'That game was not found.' };
   if (!hasDesign(g)) return { ok: false, error: 'This game has no plan yet. Ask the Designer to write it first (Design doc tab).' };
@@ -233,7 +233,7 @@ const routes = {
 
   'POST /api/tasks': (_, b) => queueTask({ agent: b.agent || 'lead', gameId: b.gameId || null, title: b.title || 'Job', brief: b.brief || '', origin: 'dev' }),
   'POST /api/tasks/stop': (_, b) => { stopTask(b.id); return { ok: true }; },
-  'POST /api/tasks/ok': (_, b) => update(s => { const t = s.tasks.find(x => x.id === b.id); if (t) t.status = 'done'; return { ok: true }; }),
+  'POST /api/tasks/ok': (_, b) => update(s => { const t = s.tasks.find(x => x.id === b.id); if (t?.status !== 'back') return { ok: false }; t.status = 'done'; return { ok: true }; }),
   'POST /api/tasks/drop': (_, b) => update(s => { const t = s.tasks.find(x => x.id === b.id); if (t && t.status !== 'working') t.status = 'dropped'; return { ok: true }; }),
   'POST /api/tasks/back': (_, b) => { sendBack(b.id, b.note || 'Please carry on.'); return { ok: true }; },
   'POST /api/tasks/answer': (_, b) => { answerQuestion(b.id, b.answer || ''); return { ok: true }; },

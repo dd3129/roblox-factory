@@ -302,7 +302,7 @@ function taskButtons(t) {
     const opts = (t.question?.options || []).map(o => `<button class="small" data-answer="${t.id}" data-val="${esc(o)}">${esc(o)}</button>`).join('');
     return `<div class="row">${opts}<button class="small" data-answer-own="${t.id}">My own answer…</button></div>`;
   }
-  if (t.status === 'back' || t.status === 'failed') return `<div class="row"><button class="small ok" data-ok="${t.id}">✓ Looks good</button><button class="small" data-back="${t.id}">Send back…</button><button class="small bad" data-drop="${t.id}">Drop</button></div>`;
+  if (t.status === 'back' || t.status === 'failed') return `<div class="row">${t.status === 'back' ? `<button class="small ok" data-ok="${t.id}">✓ Looks good</button>` : ''}<button class="small" data-back="${t.id}">Send back…</button><button class="small bad" data-drop="${t.id}">Drop</button></div>`;
   if (t.status === 'working') return `<button class="small bad" data-stop="${t.id}">Stop</button>`;
   if (t.status === 'queued') return `<button class="small bad" data-drop="${t.id}">Drop</button>`;
   return '';
@@ -393,6 +393,7 @@ function taskCard(t) {
     <span class="spacer"></span><span class="muted small-t">${esc(g?.name || 'Studio')} · ${ago(t.endedAt || t.startedAt || t.createdAt)}${t.cost ? ` · $${t.cost.toFixed(2)}` : ''}</span></div>
     ${t.status === 'working' ? `<div class="row muted small-t" style="margin-top:8px"><span class="spin"></span>${esc(t.lastStep || 'Starting')}</div>` : ''}
     ${t.status === 'queued' && t.notBefore ? '<div class="muted small-t" style="margin-top:8px">Hit an error. Trying once more in a few minutes.</div>' : ''}${t.summary ? `<div style="margin-top:8px">${md(t.summary)}</div>` : ''}${t.status === 'question' ? `<p><b>${esc(t.question?.text)}</b></p>` : ''}
+    ${t.evidence ? `<div class="muted small-t">Checks · ${esc(t.evidence)}</div>` : ''}
     ${t.brief ? `<details><summary class="muted small-t" style="cursor:pointer;margin-top:6px">Brief</summary><div class="muted" style="white-space:pre-wrap;margin-top:6px">${esc(t.brief)}</div></details>` : ''}
     ${t.full && t.full !== t.summary ? `<details><summary class="muted small-t" style="cursor:pointer;margin-top:4px">Full report</summary><div style="margin-top:6px">${md(t.full)}</div></details>` : ''}
     <div style="margin-top:10px">${taskButtons(t)}</div></div>`;
@@ -453,7 +454,7 @@ function buildCard(g, doc, open) {
   const btn = (m, label, main) => `<button class="${main ? 'primary' : 'small'}" data-build="${esc(m)}">${esc(label)}</button>`;
   let text, buttons = '';
   const stop = open.find(t => ['builder', 'tester'].includes(t.agent) && ['question', 'failed'].includes(t.status));
-  if (stop) text = `The build is waiting for you: "${stop.title}" ${stop.status === 'failed' ? 'failed twice' : 'has a question'}. Open the Work tab to ${stop.status === 'failed' ? 'send it back or drop it' : 'answer it'}.`;
+  if (stop) text = `The build is waiting for you: "${stop.title}" ${stop.status === 'failed' ? 'did not pass' : 'has a question'}. Open the Work tab to ${stop.status === 'failed' ? 'send it back or drop it' : 'answer it'}.`;
   else if (!doc.hasDesign) text = 'No plan yet. Ask the Designer to write one in the Design doc tab.';
   else if (busy) text = `${at >= 0 ? `Working on ${name(steps[at])}. ` : ''}The next step unlocks when the open jobs are finished.`;
   else if (!steps.length) { text = 'Sends the Lead the next part of the plan.'; buttons = btn('', g.milestone === undefined ? 'Start building' : 'Build the next part', true); }

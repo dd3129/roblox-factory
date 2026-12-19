@@ -34,7 +34,7 @@ async function until(check) {
   }
   assert.fail('Timed out waiting for provider');
 }
-const report = '```factory\n{"summary":"verified"}\n```';
+const report = '```factory\n{"summary":"verified","outcome":"passed","evidence":"checked in Studio"}\n```';
 const ok = [
   { type: 'thread.started', thread_id: 'codex-id' },
   { type: 'item.completed', item: { type: 'agent_message', text: report } },
@@ -71,6 +71,9 @@ test('handoff keeps the brief, isolates sessions and resumes Codex', async () =>
   assert.equal(task.codexTokens, 13);
   const args = () => fs.readFileSync(path.join(temp, 'codex.args'), 'utf8');
   assert.match(args(), /Check phone/);
+  for (const tool of ['multi_edit', 'save_place']) {
+    assert.equal(args().includes('tools.' + tool + '.approval_mode="approve"'), fs.existsSync(STUDIO_MCP_BIN));
+  }
   assert.equal(args().includes(permission), fs.existsSync(STUDIO_MCP_BIN));
   assert.match(args(), /use green/);
   const claudeArgs = fs.readFileSync(path.join(temp, 'claude.args'), 'utf8');
@@ -138,6 +141,8 @@ test('only game-specific test jobs receive Studio script approval', async () => 
     const args = fs.readFileSync(path.join(temp, 'codex.args'), 'utf8');
     assert.equal(args.includes(permission), Boolean(gameId && fs.existsSync(STUDIO_MCP_BIN)));
     assert.ok(args.includes('workspace-write'));
+    assert.ok(!args.includes('tools.multi_edit.approval_mode'));
+    assert.ok(!args.includes('tools.save_place.approval_mode'));
   }
 });
 
@@ -173,4 +178,31 @@ test('Codex-first chat falls back without duplicating the message', async () => 
   await until(() => readChat('designer').length === 2);
   assert.deepEqual(readChat('designer').map(m => m.text), ['check','verified']);
   assert.equal(getState().chatSessions['designer:studio'], 'backup-chat');
+});
+
+test('blocked checks cannot finish a build, advance the stage or start the next job', async () => {
+  update(s => {
+    s.settings.provider = 'codex';
+    s.codexLimitUntil = null;
+    s.settings.maxAgents = 1;
+  });
+  const original = getState().games[0].stage;
+  const denied = {type:'item.completed',item:{type:'mcp_tool_call',server:'Roblox_Studio',tool:'multi_edit',status:'failed',error:{message:'interactive approval is unavailable in exec mode'}}};
+  for (const [summary, outcome, evidence, events] of [
+    ['Four players joined', 'failed', 'jitter over target', []],
+    ['Studio blocked edits', 'passed', 'local tests only', []],
+    ['Everything passed', 'passed', 'verified', [denied]],
+    ['Done', undefined, undefined, []],
+    ['Done', 'passed', '', []],
+  ]) {
+    const message = '```factory\n' + JSON.stringify({summary,outcome,evidence,stage:'live'}) + '\n```';
+    cli('codex', [ok[0], ...events, {type:'item.completed',item:{type:'agent_message',text:message}},ok[2]]);
+    const t = queueTask({agent:'builder',gameId:'demo',title:'build',origin:'agent'});
+    const next = queueTask({agent:'tester',gameId:'demo',title:'next',origin:'agent'});
+    await until(() => t.status === 'failed');
+    tick();
+    assert.equal(next.status,'queued');
+    assert.equal(getState().games[0].stage,original);
+    update(s=>{s.tasks=s.tasks.filter(x=>x!==t && x!==next);});
+  }
 });

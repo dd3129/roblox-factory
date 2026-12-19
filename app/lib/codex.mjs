@@ -6,7 +6,7 @@ import { LOG_DIR, ROOT } from './store.mjs';
 import { STUDIO_MCP_BIN } from './studio.mjs';
 import { TOOLS_BIN } from './games.mjs';
 
-export function runCodex({ prompt, system, cwd, effort, resumeId, logName, onSession, onStep, onDone, onImage, studio = false, allowStudioScripts = false, research }) {
+export function runCodex({ prompt, system, cwd, effort, resumeId, logName, onSession, onStep, onDone, onImage, studio = false, allowStudioScripts = false, allowStudioEdits = false, research }) {
   const args = ['exec', '--json', '--skip-git-repo-check', '--ignore-user-config', '--sandbox', 'workspace-write'];
   // Keep unrelated personal servers out of unattended jobs while matching the game rules.
   args.push('-c', 'project_doc_fallback_filenames=["CLAUDE.md"]', '-c', 'project_doc_max_bytes=65536');
@@ -15,6 +15,11 @@ export function runCodex({ prompt, system, cwd, effort, resumeId, logName, onSes
     args.push('-c', 'mcp_servers.Roblox_Studio.command=' + JSON.stringify(STUDIO_MCP_BIN));
     // Background jobs cannot answer an interactive MCP approval prompt.
     if (allowStudioScripts) args.push('-c', 'mcp_servers.Roblox_Studio.tools.execute_luau.approval_mode="approve"');
+    if (allowStudioEdits) {
+      for (const tool of ['multi_edit', 'save_place']) {
+        args.push('-c', `mcp_servers.Roblox_Studio.tools.${tool}.approval_mode="approve"`);
+      }
+    }
   }
   if (research) {
     args.push('-c', 'web_search="live"');
@@ -28,6 +33,7 @@ export function runCodex({ prompt, system, cwd, effort, resumeId, logName, onSes
   const child = spawn(process.env.CODEX_BIN || 'codex', args, {
     cwd, env: { ...process.env, PATH: `${TOOLS_BIN}:${process.env.PATH}` },
   });
+  const denied = new Set();
   let text = '', error = '', stderr = '', complete = false, tokens = 0;
   const log = fs.createWriteStream(path.join(LOG_DIR, logName + '.jsonl'), { flags: 'a' });
   child.stdin.on('error', () => {}); // early CLI exit is handled on close
@@ -53,6 +59,11 @@ export function runCodex({ prompt, system, cwd, effort, resumeId, logName, onSes
       else text = item.text;
     }
     if (item?.type === 'mcp_tool_call') {
+      if (item.server === 'Roblox_Studio') {
+        const target = [item.tool, item.arguments?.studio_id, item.arguments?.file_path].filter(Boolean).join(' ');
+        if (/interactive approval is unavailable/i.test(item.error?.message || '')) denied.add(target);
+        else if (item.status === 'completed' && !item.result?.isError && !item.result?.is_error) denied.delete(target);
+      }
       for (const c of item.result?.content || []) {
         if (c.type === 'image' && c.data) onImage?.({ data: c.data, media_type: c.mimeType });
       }
@@ -65,7 +76,7 @@ export function runCodex({ prompt, system, cwd, effort, resumeId, logName, onSes
     const limited = error && /usage limit|rate.limit|hit your limit|quota exceeded|too many requests|insufficient.quota/i.test(error);
     // The CLI may give only a human-readable reset time. Retry on a timer.
     const limitUntil = limited ? new Date(Date.now() + 30 * 60_000).toISOString() : null;
-    onDone({ text, error, cost: 0, tokens, limitUntil, stopped: !!child.__stopped });
+    onDone({ text, error, denied: [...denied], cost: 0, tokens, limitUntil, stopped: !!child.__stopped });
   });
   return child;
 }

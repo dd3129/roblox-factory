@@ -257,6 +257,7 @@ export function sendBack(taskId, note) {
     if (!t) return;
     t.status = 'queued';
     t.summary = null;
+    t.evidence = null;
     t.retried = false;
     t.notBefore = null;
     // with a saved session the agent carries on; without one it starts over with the note
@@ -321,13 +322,15 @@ Previous attempt by ${names[previous]}. Check NOTES.md, changed files and availa
 Last progress: ${task.progress || task.lastStep || 'unknown'}
 ${previous === provider ? task.resumeWith || '' : 'Starting a new session with the same assignment.'}` : '';
   const prompt = [taskPrompt(task), history.length && 'Owner feedback and answers:\n' + history.join('\n'), handoff,
+    g && !SIDE_AGENTS.has(task.agent) && 'Report outcome (passed, failed or blocked) and evidence (a string with actual results) in the factory block. Missing checks hold the build.',
     'End with the factory block.'].filter(Boolean).join('\n\n');
-  setTask(task.id, { provider, sessionId: resumeId || null, status: 'working', startedAt: now(), lastStep: 'Starting', resumeWith: null, notBefore: null });
+  setTask(task.id, { provider, evidence: null, sessionId: resumeId || null, status: 'working', startedAt: now(), lastStep: 'Starting', resumeWith: null, notBefore: null });
   const captures = [];
   const attempt = id();
   feed({ agent: task.agent, gameId: task.gameId, taskId: task.id, text: `Started with ${names[provider]}: ${task.title}` });
   const child = engines[provider]({
     prompt, system: systemPrompt(task.agent), cwd, effort: agent.effort,
+    allowStudioEdits: Boolean(g && task.agent === 'builder'),
     allowStudioScripts: Boolean(g && ['builder', 'tester'].includes(task.agent)),
     resumeId, logName: task.id, studio: !SIDE_AGENTS.has(task.agent), research: SIDE_AGENTS.has(task.agent),
     onSession: sid => setTask(task.id, { sessionId: sid }),
@@ -345,7 +348,7 @@ ${previous === provider ? task.resumeWith || '' : 'Starting a new session with t
       setTask(task.id, { lastStep: text, ...(isTalk && !/hit your .*limit/i.test(text) ? { progress: text } : {}) });
       if (isTalk) feed({ agent: task.agent, gameId: task.gameId, taskId: task.id, text });
     },
-    onDone: ({ text, cost, tokens, error, stopped, limitUntil }) => {
+    onDone: ({ text, cost, tokens, error, stopped, limitUntil, denied = [] }) => {
       running.delete(task.id);
       const { clean, data } = parseFactory(text);
       if (tokens) setTask(task.id, { codexTokens: (task.codexTokens || 0) + tokens });
@@ -366,8 +369,21 @@ ${previous === provider ? task.resumeWith || '' : 'Starting a new session with t
       } else if (error) {
         setTask(task.id, { status: 'failed', summary: (clean || error).slice(0, 600), endedAt: now(), cost: prevCost + cost });
         feed({ agent: task.agent, gameId: task.gameId, taskId: task.id, text: `Failed twice: ${task.title}.${stopsLine({ ...task, status: 'failed' }) ? ' The build waits for you.' : ''}` });
+      } else if (g && !SIDE_AGENTS.has(task.agent) && !data.question && (
+        denied.length || data.outcome !== 'passed' || typeof data.evidence !== 'string' || !data.evidence.trim() ||
+        /\b(not tested|untested|unverified|unsynced|blocked|paused|not verified|not synced)\b/i.test(data.summary)
+      )) {
+        const reason = denied.length ? 'Studio approval required for ' + denied.join(', ') :
+          'Required work or verification is incomplete';
+        const summary = `${reason}. ${data.summary}`;
+        setTask(task.id, { status: 'failed', summary, evidence: data.evidence, endedAt: now(), cost: prevCost + cost, full: clean.slice(0, 8000) });
+        feed({ agent: task.agent, gameId: task.gameId, taskId: task.id, text: `Build on hold. ${summary}` });
       } else {
         if (data) {
+          if (data.question) {
+            delete data.stage;
+            delete data.tasks;
+          }
           data.review = (data.review || []).map(r => {
             const m = /^capture:(\d+)$/.exec(r.file || '');
             return m ? { ...r, file: captures[Number(m[1]) - 1] } : r;
@@ -377,7 +393,7 @@ ${previous === provider ? task.resumeWith || '' : 'Starting a new session with t
         try { applyFactory(data, { agent: task.agent, gameId: task.gameId, taskId: task.id }); } catch (e) { console.error(e); }
         const summary = data?.summary || clean.split('\n').slice(-3).join(' ').slice(0, 600);
         const status = data?.question ? 'question' : (task.origin === 'dev' ? 'back' : 'done');
-        setTask(task.id, { status, summary, question: data?.question || null, endedAt: now(), cost: prevCost + cost, full: clean.slice(0, 8000) });
+        setTask(task.id, { status, summary, evidence: data.evidence, question: data?.question || null, endedAt: now(), cost: prevCost + cost, full: clean.slice(0, 8000) });
         feed({ agent: task.agent, gameId: task.gameId, taskId: task.id, text: data?.question ? `Needs your answer: ${data.question.text}` : `Done: ${summary}`, done: true });
       }
       tick();
@@ -536,7 +552,7 @@ export function autopilot() {
   for (const g of s.games) {
     if (!g.keepImproving || g.finished || g.stage === 'idea') continue;
     const mine = s.tasks.filter(t => t.gameId === g.id);
-    if (mine.some(t => ['queued', 'working', 'question'].includes(t.status))) continue;
+    if (mine.some(t => ['queued', 'working', 'question', 'failed'].includes(t.status))) continue;
     const last = Math.max(0, ...mine.map(t => Date.parse(t.endedAt || t.createdAt) || 0));
     if (Date.now() - last < quietMs) continue;
     queueTask({

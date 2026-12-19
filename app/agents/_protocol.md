@@ -35,14 +35,20 @@ Ask only when you cannot finish without the dev:
 - a big change to the game, such as dropping a feature from the plan
 
 ## Your final message
-End every run with ONE fenced block tagged `factory`, holding JSON. All fields are optional except `summary`:
+End every run with ONE fenced block tagged `factory`, holding JSON. Always include `summary`. For Builder and Tester game jobs also include:
+- `outcome` set to `passed`, `blocked` or `failed`. Use passed only when all required work and checks succeeded. A partial job, local-only change awaiting Studio sync, skipped check or failed test cannot pass.
+- `evidence` as a string reporting actual checks, measurements and results. If blocked or failed, put the missing step and remedy in the summary. This holds the build. Use a question when an owner decision is required.
+- A Tester needing a script change must report it to the Builder. Never edit the source during testing.
+
+Example of a completed job
 
 ```factory
 {
-  "summary": "1-3 plain sentences for the dev: what you did and how you checked it.",
+  "summary": "The shop fits the phone screen.",
+  "outcome": "passed",
+  "evidence": "Opened the shop on a phone viewport and verified all buttons fit.",
   "review": [{"file": "review/shop-phone.png", "title": "Shop on a phone"}],
   "todo": ["Open the place 'Turkey Toss' in Roblox Studio"],
-  "question": {"text": "Bright cartoon look or realistic?", "options": ["Cartoon", "Realistic"]},
   "tasks": [{"agent": "tester", "title": "Playtest the shop on phone size", "brief": "..."}],
   "stage": "first-build"
 }

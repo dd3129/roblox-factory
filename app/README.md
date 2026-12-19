@@ -21,8 +21,9 @@ Local dashboard that runs a small team of Claude Code or Codex agents to build R
 - A full Codex window keeps new jobs off Codex until reset. Both providers retry after 30 minutes when a usage error has no known reset. Other errors use the usual retry.
 - A provider change starts a fresh session. Workers check saved files and Studio before continuing. The dashboard tracks Claude job costs and Codex job tokens separately.
 - Jobs already in line are not added twice. Fixes from the Builder or Tester go to the front of the line.
+- A game Builder or Tester must report a passing outcome and evidence. Incomplete checks and unresolved Codex Studio approval errors hold the build. Use **Send back** to retry.
 - Agents finish with a `factory` JSON block; the app turns it into review items, to-dos, questions, follow-up tasks and stage changes.
-- Codex automatically approves `execute_luau` for Builder and Tester jobs assigned to a game. Scripts can change Studio. Chat and other roles keep their usual approval settings.
+- Codex automatically approves `execute_luau` for Builder and Tester jobs assigned to a game. Builder jobs also get `multi_edit` and `save_place` for Studio sync. Scripts can change Studio. Chat and other roles keep their usual approval settings.
 - Roblox Studio is reached through Roblox's built-in Studio MCP server (`/Applications/RobloxStudio.app/Contents/MacOS/StudioMCP`). Agents pick the right Studio window with `list_roblox_studios` + `studio_id`.
 
 ## Files
