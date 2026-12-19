@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 564" width="1280" height="564" role="img" aria-labelledby="t d"><title id="t">What is in this project</title><desc id="d">Start buttons: Start Factory.command, Night Mode.command, .claude/skills/; Research: reports/, research_notes/, ideas/; Dashboard, app/: public/, server.mjs, lib/runner.mjs; Agent rules, app/agents/: agents.json, _protocol.md, playbook.md; New game kit, app/template/: rokit.toml, Vendor/, selene.toml; Each game, studio/games/: design.md, src/, NOTES.md</desc>
+<rect x="32" y="4" width="386" height="264" rx="12" fill="#161b22" stroke="#3d444d" stroke-width="1.5"/>
+<text x="56" y="46" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="23" font-weight="700" fill="#58a6ff" text-anchor="start">Start buttons</text>
+<text x="56" y="88" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="18" font-weight="700" fill="#f0f6fc" text-anchor="start">Start Factory.command</text>
+<text x="56" y="113" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="18" font-weight="400" fill="#a9b3be" text-anchor="start">opens the dashboard</text>
+<text x="56" y="150" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="18" font-weight="700" fill="#f0f6fc" text-anchor="start">Night Mode.command</text>
+<text x="56" y="175" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="18" font-weight="400" fill="#a9b3be" text-anchor="start">keeps working with the lid closed</text>
+<text x="56" y="212" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="18" font-weight="700" fill="#f0f6fc" text-anchor="start">.claude/skills/</text>
+<text x="56" y="237" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="18" font-weight="400" fill="#a9b3be" text-anchor="start">how to research Roblox games</text>
+<rect x="446" y="4" width="386" height="264" rx="12" fill="#161b22" stroke="#3d444d" stroke-width="1.5"/>
+<text x="470" y="46" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="23" font-weight="700" fill="#58a6ff" text-anchor="start">Research</text>
+<text x="470" y="88" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="18" font-weight="700" fill="#f0f6fc" text-anchor="start">reports/</text>
+<text x="470" y="113" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="18" font-weight="400" fill="#a9b3be" text-anchor="start">finished research and game plans</text>
+<text x="470" y="150" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="18" font-weight="700" fill="#f0f6fc" text-anchor="start">research_notes/</text>
+<text x="470" y="175" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="18" font-weight="400" fill="#a9b3be" text-anchor="start">the sources behind each report</text>
+<text x="470" y="212" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="18" font-weight="700" fill="#f0f6fc" text-anchor="start">ideas/</text>
+<text x="470" y="237" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="18" font-weight="400" fill="#a9b3be" text-anchor="start">rough notes on game ideas</text>
+<rect x="860" y="4" width="386" height="264" rx="12" fill="#161b22" stroke="#3d444d" stroke-width="1.5"/>
+<text x="884" y="46" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="23" font-weight="700" fill="#bc8cff" text-anchor="start">Dashboard, app/</text>
+<text x="884" y="88" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="18" font-weight="700" fill="#f0f6fc" text-anchor="start">public/</text>
+<text x="884" y="113" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="18" font-weight="400" fill="#a9b3be" text-anchor="start">the screens you click</text>
+<text x="884" y="150" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="18" font-weight="700" fill="#f0f6fc" text-anchor="start">server.mjs</text>
+<text x="884" y="175" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="18" font-weight="400" fill="#a9b3be" text-anchor="start">makes the buttons work</text>
+<text x="884" y="212" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="18" font-weight="700" fill="#f0f6fc" text-anchor="start">lib/runner.mjs</text>
+<text x="884" y="237" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="18" font-weight="400" fill="#a9b3be" text-anchor="start">lines up jobs, starts agents</text>
+<rect x="32" y="296" width="386" height="264" rx="12" fill="#161b22" stroke="#3d444d" stroke-width="1.5"/>
+<text x="56" y="338" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="23" font-weight="700" fill="#bc8cff" text-anchor="start">Agent rules, app/agents/</text>
+<text x="56" y="380" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="18" font-weight="700" fill="#f0f6fc" text-anchor="start">agents.json</text>
+<text x="56" y="405" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="18" font-weight="400" fill="#a9b3be" text-anchor="start">what each agent does</text>
+<text x="56" y="442" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="18" font-weight="700" fill="#f0f6fc" text-anchor="start">_protocol.md</text>
+<text x="56" y="467" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="18" font-weight="400" fill="#a9b3be" text-anchor="start">rules every agent follows</text>
+<text x="56" y="504" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="18" font-weight="700" fill="#f0f6fc" text-anchor="start">playbook.md</text>
+<text x="56" y="529" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="18" font-weight="400" fill="#a9b3be" text-anchor="start">Roblox tips that work</text>
+<rect x="446" y="296" width="386" height="264" rx="12" fill="#161b22" stroke="#3d444d" stroke-width="1.5"/>
+<text x="470" y="338" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="23" font-weight="700" fill="#bc8cff" text-anchor="start">New game kit, app/template/</text>
+<text x="470" y="380" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="18" font-weight="700" fill="#f0f6fc" text-anchor="start">rokit.toml</text>
+<text x="470" y="405" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="18" font-weight="400" fill="#a9b3be" text-anchor="start">the exact build tools to use</text>
+<text x="470" y="442" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="18" font-weight="700" fill="#f0f6fc" text-anchor="start">Vendor/</text>
+<text x="470" y="467" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="18" font-weight="400" fill="#a9b3be" text-anchor="start">saves player progress safely</text>
+<text x="470" y="504" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="18" font-weight="700" fill="#f0f6fc" text-anchor="start">selene.toml</text>
+<text x="470" y="529" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="18" font-weight="400" fill="#a9b3be" text-anchor="start">settings for the code checker</text>
+<rect x="860" y="296" width="386" height="264" rx="12" fill="#161b22" stroke="#3d444d" stroke-width="1.5"/>
+<text x="884" y="338" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="23" font-weight="700" fill="#3fb950" text-anchor="start">Each game, studio/games/</text>
+<text x="884" y="380" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="18" font-weight="700" fill="#f0f6fc" text-anchor="start">design.md</text>
+<text x="884" y="405" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="18" font-weight="400" fill="#a9b3be" text-anchor="start">the plan agents follow</text>
+<text x="884" y="442" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="18" font-weight="700" fill="#f0f6fc" text-anchor="start">src/</text>
+<text x="884" y="467" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="18" font-weight="400" fill="#a9b3be" text-anchor="start">the game’s code</text>
+<text x="884" y="504" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="18" font-weight="700" fill="#f0f6fc" text-anchor="start">NOTES.md</text>
+<text x="884" y="529" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="18" font-weight="400" fill="#a9b3be" text-anchor="start">lessons learned on this game</text>
+</svg>
