@@ -66,8 +66,12 @@ Keep the Terminal window open. Closing it stops the factory.
 1. **Games > + New game.** Type a name and pick a plan if you have one.
 2. In Roblox Studio: **File > Save to Roblox As**. Use the same name and keep it private.
 3. On the game's page: **Find open windows**, then **Use "…"**.
-4. Click **Start building**.
-5. Check **Home** and **Review** for anything waiting for you.
+4. In Studio: **File > Experience Settings > Security**. Turn on **Enable Studio Access to API Services** and click **Save**.
+5. If the game has a lobby, make that place too.
+6. Click **Start building** last.
+7. Check **Home** and **Review** for anything waiting for you.
+
+Want it done for you? Open Claude Code in this folder and say **"set up my new game"** before step 6.
 
 </details>
 
